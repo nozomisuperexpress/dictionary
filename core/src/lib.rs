@@ -1,5 +1,10 @@
-//! Platform-independent dictionary logic: text folding and lookup.
+//! Platform-independent dictionary logic: reading containers, text folding
+//! and lookup.
+//!
 //! Nothing here depends on Tauri or on any operating system.
+
+pub mod its;
+pub mod lzx;
 
 /// One dictionary entry.
 #[derive(Debug, PartialEq, Eq)]

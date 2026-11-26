@@ -2,7 +2,6 @@ name: build
 
 on:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +24,31 @@ jobs:
         with:
           workspaces: src-tauri
       - run: cargo test --manifest-path core/Cargo.toml
+      - name: Compare the container reader with 7-Zip
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path core/Cargo.toml
+          # Compressed help files that happen to be installed on the runner.
+          $roots = "$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:windir\Help", "C:\hostedtoolcache"
+          $samples = Get-ChildItem $roots -Recurse -Filter *.chm -ErrorAction SilentlyContinue |
+            Sort-Object Length -Unique | Select-Object -First 30
+          if (-not $samples) { throw "No help files found to compare against." }
+          $tested = 0
+          $failed = 0
+          foreach ($sample in $samples) {
+            $reference = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
+            7z x "-o$reference" $sample.FullName -y | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "7-Zip could not extract $($sample.FullName); skipped"
+              continue
+            }
+            $tested++
+            & core\target\release\itsdump.exe verify $sample.FullName $reference
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          Write-Host "Compared $tested files, $failed with differences."
+          if ($tested -eq 0 -or $failed -gt 0) { exit 1 }
+          exit 0
       - run: npm install --no-audit --no-fund
       - run: npm run tauri build -- --no-bundle
       - uses: actions/upload-artifact@v6

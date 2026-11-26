@@ -2,7 +2,9 @@
 
 A small dictionary viewer for Windows and Android, built with
 [Tauri 2](https://v2.tauri.app/): Rust for lookup, plain HTML and JavaScript for
-the interface. This version is a test app with a few made-up sample entries.
+the interface. This version shows a few made-up sample entries and can open an
+InfoTech Storage container (`.its` or `.chm`) to browse the files inside it. It
+does not yet look up words in one.
 
 ## Getting a build
 
@@ -18,11 +20,21 @@ code-signed, so Windows may warn before running it.
 installing from that source. Each build is signed with a new throwaway key, so
 uninstall the previous test build before installing a newer one.
 
+## Opening a file
+
+Press **開く / Open…** and choose the file. The list shows the files stored inside
+it; the box at the top filters them by name. **Report** produces a text summary of
+the file's structure.
+
+The same report is available on the command line:
+
+    cargo run --release --manifest-path core/Cargo.toml --bin itsdump -- FILE.its
+
 ## Layout
 
 | Folder | Contents |
 |---|---|
-| `core/` | Lookup and text folding. No platform dependencies. |
+| `core/` | Container reading, decompression and lookup. No platform dependencies. |
 | `src-tauri/` | Application shell that connects `core` to the interface. |
 | `ui/` | Interface. No build step. |
 
