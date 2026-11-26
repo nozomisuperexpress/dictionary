@@ -1,0 +1,16 @@
+target/
+node_modules/
+src-tauri/gen/
+
+# Original dictionary files and decompiled code must never be committed:
+# this repository is public and that material is not ours to publish.
+*.[iI][tT][sS]
+*.[dD][lL][lL]
+*.[eE][xX][eE]
+*.[lL][eE][xX]
+*.exe.c
+/data/
+
+# Signing keys
+*.jks
+*.keystore

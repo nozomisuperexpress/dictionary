@@ -1,0 +1,74 @@
+:root {
+  color-scheme: light dark;
+  --line: color-mix(in srgb, CanvasText 20%, transparent);
+  --selected: color-mix(in srgb, Highlight 30%, transparent);
+  font-family: system-ui, "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+           env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+header { padding: 8px; border-bottom: 1px solid var(--line); }
+
+input {
+  width: 100%;
+  font: inherit;
+  font-size: 18px;
+  padding: 10px;
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 30%) 1fr;
+}
+
+#results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+
+#results button {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+#results button[aria-current] { background: var(--selected); }
+
+#article {
+  overflow: auto;
+  padding: 0 16px 16px;
+  line-height: 1.8;
+}
+
+#status { margin: 0; padding: 4px 12px; font-size: 13px; border-top: 1px solid var(--line); }
+
+/* Phones held upright: list above, article below. */
+@media (max-width: 600px) {
+  main {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 40%) minmax(0, 1fr);
+  }
+  #results { border-right: 0; border-bottom: 2px solid var(--line); }
+}

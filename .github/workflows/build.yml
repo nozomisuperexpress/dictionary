@@ -1,0 +1,73 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: cargo test --manifest-path core/Cargo.toml
+      - run: npm install --no-audit --no-fund
+      - run: npm run tauri build -- --no-bundle
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dictionary-windows
+          path: src-tauri/target/release/dictionary.exe
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Locate the Android NDK
+        run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - run: npm install --no-audit --no-fund
+      - run: npm run tauri android init -- --ci
+      - run: npm run tauri android build -- --apk --target aarch64
+      - name: Sign the APK with a throwaway test key
+        run: |
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          unsigned=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" \
+            -storepass android -keypass android -alias test \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Dictionary test build"
+          "$tools/zipalign" -f -P 16 4 "$unsigned" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.keystore" \
+            --ks-pass pass:android --out dictionary.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify dictionary.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dictionary-android
+          path: dictionary.apk
+          if-no-files-found: error
