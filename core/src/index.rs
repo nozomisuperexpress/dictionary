@@ -6,8 +6,9 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
+use crate::converted::kind_name;
 use crate::its::{u32_at, u64_at, Error, ItsFile};
-use crate::{fold, rank};
+use crate::{fold, loose_fold, rank};
 
 const HEADWORDS: &str = "/$WWDefKeyIdx/BTREE";
 const CATALOG: &str = "/$WW$CTCATALOG/BTREE";
@@ -40,8 +41,20 @@ pub struct Index {
     /// In the dictionary's own sort order.
     pub headwords: Vec<Headword>,
     articles: HashMap<u32, Article>,
-    /// Whether article numbers say which Bookshelf dictionary they belong to.
-    named: bool,
+    naming: Naming,
+    /// How a query is folded before it is compared with the keys.
+    folding: fn(&str) -> String,
+}
+
+/// How to tell which dictionary an article belongs to.
+#[derive(Debug)]
+enum Naming {
+    Unknown,
+    /// Japanese Bookshelf says it in the millions of the article number.
+    Bookshelf,
+    /// A converted dictionary: a kind letter for each article, which is
+    /// numbered above the given count of low bits.
+    Kinds(Vec<u8>, u32),
 }
 
 /// Big-endian base-128 number, as used by container directories.
@@ -217,7 +230,29 @@ fn parse_catalog(tree: &[u8]) -> Result<HashMap<u32, Article>, Error> {
     Ok(articles)
 }
 
+impl Headword {
+    /// A headword whose keys are already folded.
+    pub(crate) fn new(word: String, keys: Vec<String>, ids: Vec<u32>) -> Self {
+        Headword { word, keys, ids }
+    }
+}
+
 impl Index {
+    /// The index of a converted dictionary.
+    pub(crate) fn converted(
+        headwords: Vec<Headword>,
+        articles: HashMap<u32, Article>,
+        kinds: Vec<u8>,
+        shift: u32,
+    ) -> Self {
+        Index {
+            headwords,
+            articles,
+            naming: Naming::Kinds(kinds, shift),
+            folding: loose_fold,
+        }
+    }
+
     /// Whether a container has the two indexes this module reads.
     pub fn present<R: Read + Seek>(file: &ItsFile<R>) -> bool {
         file.find(HEADWORDS).is_some() && file.find(CATALOG).is_some()
@@ -231,7 +266,12 @@ impl Index {
         Ok(Index {
             headwords,
             articles,
-            named,
+            naming: if named {
+                Naming::Bookshelf
+            } else {
+                Naming::Unknown
+            },
+            folding: fold,
         })
     }
 
@@ -240,15 +280,20 @@ impl Index {
     }
 
     /// Which dictionary an article belongs to, or nothing if this file does
-    /// not number its articles the way Japanese Bookshelf does.
+    /// not say.
     pub fn dictionary_name(&self, id: u32) -> &'static str {
-        match id / 1_000_000 {
-            _ if !self.named => "",
-            11 => "英和",
-            12 => "和英",
-            13 => "国語",
-            14 => "用例",
-            _ => "",
+        match &self.naming {
+            Naming::Unknown => "",
+            Naming::Bookshelf => match id / 1_000_000 {
+                11 => "英和",
+                12 => "和英",
+                13 => "国語",
+                14 => "用例",
+                _ => "",
+            },
+            Naming::Kinds(kinds, shift) => kinds
+                .get((id >> shift) as usize)
+                .map_or("", |&kind| kind_name(kind)),
         }
     }
 
@@ -264,10 +309,12 @@ impl Index {
     /// Up to `limit` positions for each kind of match, and the number of
     /// headwords that match in any way.
     fn matches(&self, query: &str, limit: usize) -> ([Vec<usize>; 3], usize) {
-        let query = fold(query);
+        let blank = query.trim().is_empty();
+        let query = (self.folding)(query);
         let mut groups: [Vec<usize>; 3] = Default::default();
         if query.is_empty() {
-            let all = self.headwords.len();
+            // Punctuation that folds away entirely matches nothing.
+            let all = if blank { self.headwords.len() } else { 0 };
             groups[0] = (0..all.min(limit)).collect();
             return (groups, all);
         }
@@ -488,7 +535,8 @@ mod tests {
                 })
                 .collect(),
             articles: HashMap::new(),
-            named: false,
+            naming: Naming::Unknown,
+            folding: fold,
         }
     }
 

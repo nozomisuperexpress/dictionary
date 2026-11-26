@@ -4,9 +4,12 @@
 //! Nothing here depends on Tauri or on any operating system.
 
 pub mod article;
+pub mod book;
+pub mod converted;
 pub mod index;
 pub mod its;
 pub mod lzx;
+mod zip;
 
 /// One dictionary entry.
 #[derive(Debug, PartialEq, Eq)]
@@ -79,6 +82,71 @@ fn fold_char(c: char) -> char {
 /// Folds width, ASCII case and kana type so that typed text matches headwords.
 pub fn fold(text: &str) -> String {
     text.trim().chars().map(fold_char).collect()
+}
+
+/// Accented Latin letters and, in the same order, the letters without them.
+const ACCENTED: &str = "àáâãäåçèéêëìíîïñòóôõöùúûüýÿāăąćĉċčďēĕėęě\
+    ĝğġģĥĩīĭįĵķĺļľńņňōŏőŕŗřśŝşšţťũūŭůűųŵŷźżž\
+    ơưǎǐǒǔǖǘǚǜǟǡǣǧǩǫǭǯǰǵǹǻǽǿȁȃȅȇȉȋȍȏȑȓȕȗșțȟȧ\
+    ȩȫȭȯȱȳḁḃḅḇḉḋḍḏḑḓḕḗḙḛḝḟḡḣḥḧḩḫḭḯḱḳḵḷḹḻḽḿṁṃ\
+    ṅṇṉṋṍṏṑṓṕṗṙṛṝṟṡṣṥṧṩṫṭṯṱṳṵṷṹṻṽṿẁẃẅẇẉẋẍẏẑẓ\
+    ẕẖẗẘẙạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụ\
+    ủứừửữựỳỵỷỹ";
+const PLAIN: &str = "aaaaaaceeeeiiiinooooouuuuyyaaaccccdeeeee\
+    gggghiiiijklllnnnooorrrssssttuuuuuuwyzzz\
+    ouaiouuuuuaaægkooʒjgnaæøaaeeiioorruustha\
+    eooooyabbbcdddddeeeeefghhhhhiikkkllllmmm\
+    nnnnoooopprrrrsssssttttuuuuuvvwwwwwxxyzz\
+    zhtwyaaaaaaaaaaaaeeeeeeeeiioooooooooooou\
+    uuuuuuyyyy";
+
+/// Half-width katakana from U+FF66 on, as ordinary katakana.
+const HALF_WIDTH: &str = "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン";
+/// Katakana that take a voicing mark, and the results.
+const UNVOICED: &str = "ヲウカキクケコサシスセソタチツテトハヒフヘホワ";
+const VOICED: &str = "ヺヴガギグゲゴザジズゼゾダヂヅデドバビブベボヷ";
+const UNMARKED: &str = "ハヒフヘホ";
+const SEMI_VOICED: &str = "パピプペポ";
+
+fn replace_from(c: char, from: &str, to: &str) -> Option<char> {
+    from.chars()
+        .position(|f| f == c)
+        .and_then(|at| to.chars().nth(at))
+}
+
+/// Folding for the converted dictionary: as [`fold`], but also ignoring
+/// accents, spaces and punctuation, and accepting half-width katakana.
+pub fn loose_fold(text: &str) -> String {
+    let mut wide = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{FF66}'..='\u{FF9D}' => {
+                wide.extend(HALF_WIDTH.chars().nth(c as usize - 0xFF66));
+            }
+            // Voicing marks join the letter before them.
+            '\u{FF9E}' | '\u{3099}' | '\u{FF9F}' | '\u{309A}' => {
+                let (from, to) = if matches!(c, '\u{FF9E}' | '\u{3099}') {
+                    (UNVOICED, VOICED)
+                } else {
+                    (UNMARKED, SEMI_VOICED)
+                };
+                if let Some(joined) = wide.last().and_then(|&last| replace_from(last, from, to)) {
+                    wide.pop();
+                    wide.push(joined);
+                }
+            }
+            // Combining accents.
+            '\u{0300}'..='\u{036F}' => {}
+            _ => wide.push(c),
+        }
+    }
+    wide.into_iter()
+        .map(fold_char)
+        .flat_map(char::to_lowercase)
+        // Lowercasing can add a combining dot.
+        .filter(|c| c.is_alphanumeric() && !matches!(c, '\u{0300}'..='\u{036F}'))
+        .map(|c| replace_from(c, ACCENTED, PLAIN).unwrap_or(c))
+        .collect()
 }
 
 /// The file name at the end of a path or an Android content address, if it
@@ -193,6 +261,17 @@ mod tests {
     fn empty_and_missing_queries() {
         assert_eq!(words("  ").len(), SAMPLE.len());
         assert!(words("存在しない").is_empty());
+    }
+
+    #[test]
+    fn folds_loosely() {
+        assert_eq!(loose_fold(" Ice-Cream! "), "icecream");
+        assert_eq!(loose_fold("ＣＡＦÉ"), "cafe");
+        assert_eq!(loose_fold("cafe\u{301}"), "cafe");
+        assert_eq!(loose_fold("ｶﾞｯｺｳ ﾊﾟﾝ"), "がっこうぱん");
+        assert_eq!(loose_fold("あげまく【揚（げ）幕】"), "あげまく揚げ幕");
+        assert_eq!(loose_fold("コーヒー・人々"), "こーひー人々");
+        assert_eq!(loose_fold("〓 →"), "");
     }
 
     #[test]

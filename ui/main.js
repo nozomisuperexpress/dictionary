@@ -77,6 +77,53 @@ function listenForSizeKeys(page) {
   }, { passive: false });
 }
 
+// ---- The converted dictionary's own lettering --------------------------
+
+// Off unless chosen; only some files bring lettering of their own.
+let gameFont = (() => {
+  try {
+    return localStorage.getItem("gameFont") === "1";
+  } catch {
+    return false;
+  }
+})();
+// Style sheets already fetched, by file number.
+const fonts = new Map();
+
+async function applyLettering(page, source) {
+  if (!page?.body || !files.find((file) => file.id === source)?.font) return;
+  page.body.classList.toggle("pixel", gameFont);
+  if (!gameFont || page.getElementById("lettering")) return;
+  try {
+    if (!fonts.has(source)) fonts.set(source, await invoke("font", { source }));
+    const style = page.createElement("style");
+    style.id = "lettering";
+    style.textContent = fonts.get(source);
+    page.head.append(style);
+    await page.fonts.ready;
+  } catch (error) {
+    status.textContent = String(error);
+  }
+}
+
+function fontButton(source, frame) {
+  const button = element("button", "ゲーム文字 / Game font");
+  button.type = "button";
+  button.className = "font";
+  button.setAttribute("aria-pressed", gameFont);
+  button.addEventListener("click", () => {
+    gameFont = !gameFont;
+    button.setAttribute("aria-pressed", gameFont);
+    try {
+      localStorage.setItem("gameFont", gameFont ? "1" : "0");
+    } catch {
+      // The choice then lasts only until the app closes.
+    }
+    applyLettering(frame.contentDocument, source);
+  });
+  return button;
+}
+
 // ---- Building the page -------------------------------------------------
 
 function element(tag, text) {
@@ -92,8 +139,24 @@ function select(button) {
   button.setAttribute("aria-current", "true");
 }
 
-function listButton(label, onClick) {
-  const button = element("button", label);
+// Adds text in which some characters may only exist as pictures.
+function appendText(node, text, pictures = {}) {
+  for (const part of text.split(/([\ue000-\uefff])/)) {
+    if (Object.hasOwn(pictures, part)) {
+      const image = element("img");
+      image.src = pictures[part];
+      image.alt = "〓";
+      image.className = "glyph";
+      node.append(image);
+    } else if (part) {
+      node.append(part);
+    }
+  }
+}
+
+function listButton(label, onClick, pictures) {
+  const button = element("button");
+  appendText(button, label, pictures);
   button.type = "button";
   button.addEventListener("click", () => onClick(button));
   const item = element("li");
@@ -130,6 +193,12 @@ function fileName(id) {
   return files.find((file) => file.id === id)?.name ?? "";
 }
 
+function jumpTo(page, anchor) {
+  const target = page.getElementsByName(anchor)[0] ?? page.getElementById(anchor);
+  target?.classList.add("found");
+  target?.scrollIntoView();
+}
+
 // A target is one article: the file it is in and its name there.
 async function showArticle(found, at) {
   const request = ++latestPreview;
@@ -146,7 +215,8 @@ async function showArticle(found, at) {
     }
     const several = files.filter((file) => file.headwords !== null).length > 1;
     for (const choice of found.targets) {
-      const tab = element("button", `${choice.dictionary} ${choice.title}`.trim());
+      const tab = element("button");
+      appendText(tab, `${choice.dictionary} ${choice.title}`.trim(), found.pictures);
       tab.type = "button";
       if (several) tab.append(element("small", fileName(choice.source)));
       if (choice.file === at.file && choice.source === at.source) {
@@ -163,7 +233,10 @@ async function showArticle(found, at) {
     // No "allow-scripts": nothing inside the article can run. Same origin lets
     // this page handle its links.
     frame.setAttribute("sandbox", "allow-same-origin");
-    frame.addEventListener("load", () => {
+    if (files.find((file) => file.id === at.source)?.font) {
+      bar.append(fontButton(at.source, frame));
+    }
+    frame.addEventListener("load", async () => {
       const inner = frame.contentDocument;
       sizeArticle(inner);
       listenForSizeKeys(inner);
@@ -177,12 +250,14 @@ async function showArticle(found, at) {
           // Links lead to other articles in the same file.
           showArticle(found, { source: at.source, file: href });
         } else if (href.startsWith("#")) {
-          inner.getElementsByName(href.slice(1))[0]?.scrollIntoView();
+          jumpTo(inner, href.slice(1));
         } else {
           status.textContent = "発音などはまだ使えません / Pronunciation is not supported yet";
         }
       });
-      if (page.anchor) inner.getElementsByName(page.anchor)[0]?.scrollIntoView();
+      // Lettering changes where things are, so it comes before scrolling.
+      await applyLettering(inner, at.source);
+      if (page.anchor) jumpTo(inner, page.anchor);
     });
     frame.srcdoc = page.html;
 
@@ -202,7 +277,7 @@ function showWord(found, button) {
 function renderWords(reply) {
   results.replaceChildren();
   reply.items.forEach((found, index) => {
-    const button = listButton(found.word, (b) => showWord(found, b));
+    const button = listButton(found.word, (b) => showWord(found, b), found.pictures);
     // A file whose dictionaries have no known names is shown by its own name.
     const names = [...new Set(found.targets.map((t) => t.dictionary || fileName(t.source)))];
     button.append(element("small", names.join("・")));
@@ -323,11 +398,18 @@ async function showFile(source, file, button) {
 function renderFiles(source, listing) {
   results.replaceChildren();
   for (const file of listing.items) {
-    listButton(file.name, (b) => showFile(source, file, b));
+    listButton(file.name, (b) => {
+      if (!file.article) return showFile(source, file, b);
+      select(b);
+      history = [];
+      const target = { source, dictionary: "付録", title: file.name, file: file.article };
+      return showArticle({ word: file.name, targets: [target] }, target);
+    });
   }
   const limited = listing.matched > listing.items.length
     ? ` (showing ${listing.items.length}; type to narrow)` : "";
-  status.textContent = `${listing.matched} files${limited}`;
+  const guides = files.find((file) => file.id === source)?.articles != null;
+  status.textContent = `${listing.matched} ${guides ? "guides / 付録" : "files"}${limited}`;
 }
 
 async function showReport(source) {
@@ -362,6 +444,15 @@ async function showReport(source) {
 // ---- Open files --------------------------------------------------------
 
 function showFileSummary(file) {
+  if (file.articles != null) {
+    article.replaceChildren(
+      element("h2", file.name),
+      element("p", `${file.articles.toLocaleString()} articles, `
+        + `${file.headwords.toLocaleString()} headwords`),
+      element("p", "付録（使い方など）は一覧から開けます / Open the guides and appendices from the list."),
+    );
+    return;
+  }
   const report = element("button", "Report");
   report.type = "button";
   report.addEventListener("click", () => showReport(file.id));
@@ -405,7 +496,8 @@ async function show(next) {
   history = [];
   const file = files.find((f) => f.id === view);
   query.value = typed.get(view) ?? "";
-  query.placeholder = file ? "ファイル名 / Filter file names" : "検索 / Search";
+  query.placeholder = !file ? "検索 / Search"
+    : file.articles != null ? "付録 / Filter guides" : "ファイル名 / Filter file names";
   article.className = "";
   article.replaceChildren();
   drawShelf();
@@ -421,6 +513,7 @@ async function closeFile(source) {
     return;
   }
   typed.delete(source);
+  fonts.delete(source);
   const searchable = files.some((file) => file.headwords !== null);
   let next = view;
   if (view === source || (view === "dictionary" && !searchable)) {

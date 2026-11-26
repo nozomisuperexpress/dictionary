@@ -1,10 +1,10 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::sync::Mutex;
 
-use dict_core::article;
+use dict_core::book::{self, Book};
 use dict_core::display_name;
 use dict_core::index::{search_all, Index};
-use dict_core::its::ItsFile;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_fs::{FsExt, OpenOptions};
@@ -23,24 +23,26 @@ struct Loaded {
     /// The path or address it was opened from.
     source: String,
     size: u64,
-    container: ItsFile<File>,
-    /// Present when the container is a dictionary.
-    index: Option<Index>,
+    book: Book<File>,
 }
 
 impl Loaded {
     fn summary(&self) -> Summary {
+        let (files, articles, font) = match &self.book {
+            Book::Container { container, .. } => {
+                let files = container.entries().iter().filter(|e| is_file(&e.name));
+                (files.count(), None, false)
+            }
+            Book::Converted(book) => (0, Some(book.articles()), book.has_font()),
+        };
         Summary {
             id: self.id,
             name: self.name.clone(),
             size: self.size,
-            files: self
-                .container
-                .entries()
-                .iter()
-                .filter(|e| is_file(&e.name))
-                .count(),
-            headwords: self.index.as_ref().map(|index| index.headwords.len()),
+            files,
+            headwords: self.book.index().map(|index| index.headwords.len()),
+            articles,
+            font,
         }
     }
 }
@@ -94,6 +96,10 @@ struct Summary {
     files: usize,
     /// Number of headwords, if the file is a dictionary.
     headwords: Option<usize>,
+    /// Number of articles, if this is a converted dictionary.
+    articles: Option<usize>,
+    /// Whether it brings its own lettering.
+    font: bool,
 }
 
 /// What came of choosing files to open.
@@ -120,6 +126,8 @@ struct Target {
 struct Found {
     word: String,
     targets: Vec<Target>,
+    /// Pictures for characters in the word or titles that have no text form.
+    pictures: BTreeMap<String, String>,
 }
 
 #[derive(serde::Serialize)]
@@ -139,6 +147,8 @@ struct Item {
     name: String,
     length: u64,
     compressed: bool,
+    /// Set when the item is an article to read rather than an internal file.
+    article: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -170,23 +180,35 @@ fn search(query: String) -> Vec<Hit> {
         .collect()
 }
 
-fn load(app: &AppHandle, path: FilePath) -> Result<(ItsFile<File>, Option<Index>), String> {
-    // Goes through the fs plugin because Android hands out content URIs.
+/// A file that has been read, ready to be added to the shelf.
+struct Fresh {
+    book: Book<File>,
+    size: u64,
+    /// A better name than the file's own, if there is one.
+    name: Option<String>,
+}
+
+fn load(app: &AppHandle, path: FilePath) -> Result<Fresh, String> {
+    // Not every address is a place on disk; Android hands out content URIs.
+    let place = path.clone().into_path().ok();
+    // Goes through the fs plugin so that those can be opened too.
     let mut options = OpenOptions::new();
     options.read(true);
     let file = app
         .fs()
         .open(path, options)
         .map_err(|error| format!("Could not open the file: {error}"))?;
-    let mut container = ItsFile::open(file).map_err(|error| error.to_string())?;
-    let index = if Index::present(&container) {
-        let index = Index::load(&mut container)
-            .map_err(|error| format!("Could not read the headword index: {error}"))?;
-        Some(index)
-    } else {
-        None
-    };
-    Ok((container, index))
+    let size = file.metadata().map_or(0, |data| data.len());
+    let book = book::open(file, place.as_deref()).map_err(|error| error.to_string())?;
+    // "index.html" says nothing, so a folder is known by its own name.
+    let name = place
+        .filter(|p| {
+            matches!(book, Book::Converted(_))
+                && p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("html"))
+        })
+        .and_then(|p| Some(p.parent()?.file_name()?.to_string_lossy().into_owned()));
+    Ok(Fresh { book, size, name })
 }
 
 /// Asks for files and opens them alongside those already open. Returns nothing
@@ -215,16 +237,18 @@ async fn open_files(app: AppHandle, library: State<'_, Library>) -> Result<Optio
         let name = display_name(&source);
         // Read outside the lock, so that searching carries on meanwhile.
         match load(&app, path) {
-            Ok((container, index)) => library.with(|shelf| {
+            Ok(fresh) => library.with(|shelf| {
                 shelf.last_id += 1;
                 let id = shelf.last_id;
                 shelf.files.push(Loaded {
                     id,
-                    name: name.unwrap_or_else(|| format!("ファイル {id}")),
+                    name: fresh
+                        .name
+                        .or(name)
+                        .unwrap_or_else(|| format!("ファイル {id}")),
                     source,
-                    size: container.file_len,
-                    container,
-                    index,
+                    size: fresh.size,
+                    book: fresh.book,
                 });
                 chosen.push(id);
                 Ok(())
@@ -259,7 +283,7 @@ async fn lookup(query: String, library: State<'_, Library>) -> Result<Results, S
         let (ids, indexes): (Vec<u32>, Vec<&Index>) = shelf
             .files
             .iter()
-            .filter_map(|f| f.index.as_ref().map(|index| (f.id, index)))
+            .filter_map(|f| f.book.index().map(|index| (f.id, index)))
             .unzip();
         if indexes.is_empty() {
             return Err("No dictionary is open.".into());
@@ -267,21 +291,37 @@ async fn lookup(query: String, library: State<'_, Library>) -> Result<Results, S
         let (rows, total) = search_all(&indexes, &query, RESULT_LIMIT);
         let items = rows
             .into_iter()
-            .map(|row| Found {
-                word: row.word.to_string(),
-                targets: row
+            .map(|row| {
+                let mut pictures = BTreeMap::new();
+                let targets = row
                     .targets
                     .into_iter()
                     .filter_map(|(which, id)| {
                         let index = indexes[which];
-                        index.article(id).map(|article| Target {
-                            source: ids[which],
+                        let article = index.article(id)?;
+                        let source = ids[which];
+                        let file = shelf.files.iter().find(|f| f.id == source);
+                        if let Some(Book::Converted(book)) = file.map(|f| &f.book) {
+                            let shown = book
+                                .pictures_in(row.word)
+                                .chain(book.pictures_in(&article.title));
+                            for (c, address) in shown {
+                                pictures.insert(c.to_string(), address.to_string());
+                            }
+                        }
+                        Some(Target {
+                            source,
                             dictionary: index.dictionary_name(id),
                             title: article.title.clone(),
                             file: article.file.clone(),
                         })
                     })
-                    .collect(),
+                    .collect();
+                Found {
+                    word: row.word.to_string(),
+                    targets,
+                    pictures,
+                }
             })
             .collect();
         Ok(Results { total, items })
@@ -295,12 +335,16 @@ async fn read_article(
     library: State<'_, Library>,
 ) -> Result<Page, String> {
     library.with_file(source, |loaded| {
-        let (html, anchor) =
-            article::load(&mut loaded.container, &target).map_err(|error| error.to_string())?;
+        let (html, anchor) = loaded
+            .book
+            .page(&target)
+            .map_err(|error| error.to_string())?;
         Ok(Page { html, anchor })
     })
 }
 
+/// What a file holds: the internal files of a container, or the guides of a
+/// converted dictionary.
 #[tauri::command]
 async fn list_files(
     source: u32,
@@ -308,22 +352,37 @@ async fn list_files(
     library: State<'_, Library>,
 ) -> Result<Listing, String> {
     let filter = dict_core::fold(&filter);
-    library.with_file(source, |Loaded { container, .. }| {
+    library.with_file(source, |loaded| {
         let mut listing = Listing {
             matched: 0,
             items: Vec::new(),
         };
-        for entry in container.entries() {
-            if !is_file(&entry.name) || !dict_core::fold(&entry.name).contains(&filter) {
-                continue;
+        let mut add = |name: &str, length, compressed, article| {
+            if !dict_core::fold(name).contains(&filter) {
+                return;
             }
             listing.matched += 1;
             if listing.items.len() < LIST_LIMIT {
                 listing.items.push(Item {
-                    name: entry.name.clone(),
-                    length: entry.length,
-                    compressed: entry.section != 0,
+                    name: name.to_string(),
+                    length,
+                    compressed,
+                    article,
                 });
+            }
+        };
+        match &loaded.book {
+            Book::Container { container, .. } => {
+                for entry in container.entries() {
+                    if is_file(&entry.name) {
+                        add(&entry.name, entry.length, entry.section != 0, None);
+                    }
+                }
+            }
+            Book::Converted(book) => {
+                for (title, article) in book.guides() {
+                    add(title, 0, false, Some(article));
+                }
             }
         }
         Ok(listing)
@@ -336,7 +395,10 @@ async fn read_file(
     name: String,
     library: State<'_, Library>,
 ) -> Result<Preview, String> {
-    library.with_file(source, |Loaded { container, .. }| {
+    library.with_file(source, |loaded| {
+        let Book::Container { container, .. } = &mut loaded.book else {
+            return Err("This file has no internal files to show.".into());
+        };
         let length = container.find(&name).map_or(0, |entry| entry.length);
         let bytes = container
             .read(&name, PREVIEW_LIMIT)
@@ -347,7 +409,19 @@ async fn read_file(
 
 #[tauri::command]
 async fn report(source: u32, library: State<'_, Library>) -> Result<String, String> {
-    library.with_file(source, |loaded| Ok(loaded.container.report()))
+    library.with_file(source, |loaded| match &mut loaded.book {
+        Book::Container { container, .. } => Ok(container.report()),
+        Book::Converted(_) => Err("There is no report for this kind of file.".into()),
+    })
+}
+
+/// The style sheet holding a converted dictionary's own lettering.
+#[tauri::command]
+async fn font(source: u32, library: State<'_, Library>) -> Result<String, String> {
+    library.with_file(source, |loaded| match &mut loaded.book {
+        Book::Converted(book) => book.font().map_err(|error| error.to_string()),
+        Book::Container { .. } => Err("This file has no lettering of its own.".into()),
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -364,7 +438,8 @@ pub fn run() {
             read_article,
             list_files,
             read_file,
-            report
+            report,
+            font
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

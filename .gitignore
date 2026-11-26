@@ -10,6 +10,9 @@ src-tauri/gen/
 *.[lL][eE][xX]
 *.exe.c
 /data/
+*.[nN][dD][sS]
+DSDictionary*
+*.zip
 
 # Signing keys
 *.jks

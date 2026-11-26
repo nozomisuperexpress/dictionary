@@ -2,9 +2,9 @@
 
 A small dictionary viewer for Windows and Android, built with
 [Tauri 2](https://v2.tauri.app/): Rust for lookup, plain HTML and JavaScript for
-the interface. It opens InfoTech Storage dictionaries (`.its`) that you supply, and
-searches their headwords. Until a file is open it shows a few made-up sample
-entries.
+the interface. It opens InfoTech Storage dictionaries (`.its`) and converted
+dictionaries (see below) that you supply, and searches their headwords. Until a
+file is open it shows a few made-up sample entries.
 
 ## Getting a build
 
@@ -33,6 +33,16 @@ structure. **検索 / Search** goes back to searching.
 
 **A−** and **A＋** change the text size, as do Ctrl with `-` / `+` / `0` and
 Ctrl with the mouse wheel. The size is remembered.
+
+### Converted dictionaries
+
+A dictionary converted to web pages (`index.html` beside a `data/` folder) opens
+from the zip of that folder, or, on a computer, by choosing `index.html` in the
+extracted folder. Its words are searched along with those of every other open
+dictionary, including idioms, derived words and compounds. Tapping its name in
+the file bar lists its guides and appendices, and **ゲーム文字 / Game font** above
+an article switches to the dictionary's own lettering if the data includes it.
+The data files are described at the top of `core/src/converted.rs`.
 
 Not supported yet: pronunciation audio, full-text search, and remembering which
 files were open. Articles that use the original program's symbol fonts may show some

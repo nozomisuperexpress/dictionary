@@ -1,0 +1,61 @@
+/* Layout of an article from a converted dictionary. The tag names x-00 to x-ff
+   are the dictionary's own markup. */
+html, body { margin: 0; background: #fffdf8; color: #161616; }
+body { padding: 4px 18px 60px; font-size: 18px; line-height: 1.7;
+  font-family: "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif; }
+article { max-width: 44em; overflow-wrap: anywhere; }
+article a { color: #0b4f9c; }
+.from { color: #5a5a5a; font-size: .75em; }
+.found { background: #f1ecdf; }
+article [b] { display: block; }
+article img { height: 1.15em; vertical-align: -0.2em; }
+b.k, b.o, b.n { font-size: .72em; font-weight: bold; padding: 0 .3em; margin: 0 .12em; border-radius: .3em; border: 1px solid #161616; white-space: nowrap; }
+b.k, b.n { background: #161616; color: #fffdf8; }
+b.n { border-radius: 1em; }
+/* 国語 */
+.k x-00 > x-01 { font-size: 1.5em; font-weight: bold; margin-right: .4em; }
+.k x-00 > x-0a { font-size: 1.3em; font-weight: bold; }
+.k x-06 { display: block; margin: .35em 0 0; padding-left: 1.4em; text-indent: -1.4em; }
+.k x-06 > * { text-indent: 0; }
+.k x-2f { display: block; padding-left: 1em; text-indent: 0; }
+.k x-1c { display: block; margin-top: .4em; }
+.k x-08 { color: #234f2b; }
+.k x-0c { display: block; text-indent: 0; font-size: .9em; color: #5a5a5a; margin: .2em 0; }
+.k x-0b { font-size: .75em; color: #5a5a5a; }
+.k x-29[b] { margin-top: .8em; padding-top: .3em; border-top: 1px dashed #ccc5b5; }
+.k x-29 > x-0a { font-weight: bold; display: block; }
+.k x-1d { font-weight: bold; }
+/* 英和 */
+.e x-01 > x-04, .e x-3d, .e x-34, .e x-44 { font-size: 1.5em; font-weight: bold; margin-right: .5em; }
+.e x-05 { color: #5a5a5a; }
+.e x-23 { font-size: .65em; vertical-align: super; }
+.e x-0d { font-weight: bold; margin-right: .2em; }
+.e x-1e { font-weight: bold; font-size: 1.15em; }
+.e x-12 { font-weight: bold; font-style: italic; }
+.e x-41[b] { margin-left: 1.4em; color: #234f2b; }
+.e x-13 { color: #161616; margin-left: .6em; }
+.e x-3e[b], .e x-1c[b] { margin-top: .5em; }
+.e x-24 { display: block; font-size: .9em; color: #5a5a5a; }
+/* 和英 */
+.w x-91 { font-size: 1.5em; font-weight: bold; margin-right: .4em; }
+.w x-9d { font-size: 1.3em; font-weight: bold; }
+.w x-9b > x-1f, .w x-95 > x-1f { margin-left: .6em; }
+.w x-9b, .w x-95 { font-weight: bold; margin-top: .5em; }
+.w x-1f { font-weight: normal; }
+.w x-97, .w x-9a { display: block; margin-left: 1.4em; font-weight: normal; color: #234f2b; }
+.w x-13 { color: #161616; margin-left: .6em; }
+.w x-a1[b], .w x-a4[b] { margin-top: .6em; }
+.w x-28 { font-weight: bold; margin-right: .5em; }
+.w x-a6 { margin-left: 1em; }
+.w x-a6 > x-1f { margin-left: .6em; }
+/* guides */
+.x x-0a { font-weight: bold; font-size: 1.15em; }
+.x x-06 { display: block; margin-top: .3em; }
+.x x-29[b] { margin-top: 1em; }
+/* The dictionary's own lettering; anything it lacks falls back to the normal fonts. */
+body.pixel article { font-family: "DSGame", "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
+  -webkit-font-smoothing: none; font-synthesis: none; }
+body.pixel .from, body.pixel b.k, body.pixel b.o, body.pixel b.n {
+  font-family: "Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif; }
+body.pixel x-3d, body.pixel x-91, body.pixel x-01 { font-synthesis: weight; }
+body.pixel article img { height: 1.25em; vertical-align: -0.125em; }

@@ -142,9 +142,19 @@ main {
 
 #article.reading nav small { margin-left: 6px; opacity: 0.6; }
 
-#article.reading nav button[aria-current] { background: var(--selected); }
+#article.reading nav button[aria-current],
+#article.reading nav button[aria-pressed="true"] { background: var(--selected); }
 
 #article.reading iframe { flex: 1; width: 100%; border: 0; background: white; }
+
+/* Characters that only exist as pictures, in the list and the buttons. */
+img.glyph { height: 1.15em; vertical-align: -0.2em; }
+
+@media (prefers-color-scheme: dark) {
+  img.glyph { filter: invert(1); }
+}
+
+#article.reading nav button.font { margin-left: auto; }
 
 /* Phones held upright: list above, article below. */
 @media (max-width: 600px) {
