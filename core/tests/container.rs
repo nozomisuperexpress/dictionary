@@ -252,6 +252,15 @@ fn decompresses_every_block_type() {
     }
 }
 
+#[test]
+fn output_may_end_inside_a_match() {
+    let (packed, original) = full_interval(5);
+    for length in (FRAME + 1000..FRAME + 1600).chain(900..1100) {
+        let output = lzx::decompress(WINDOW_BITS, &packed, length).unwrap();
+        assert!(output == original[..length], "length {length}");
+    }
+}
+
 fn encoded_int(out: &mut Vec<u8>, value: u64) {
     let mut groups = vec![(value & 0x7F) as u8];
     let mut rest = value >> 7;

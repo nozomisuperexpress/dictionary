@@ -311,8 +311,14 @@ pub fn decompress(window_bits: u32, data: &[u8], output_len: usize) -> Result<Ve
                 if offset == 0 || offset > out.len() || offset > window {
                     return Err("match refers outside the window");
                 }
-                if out.len() + length > start + run {
-                    return Err("match crosses a block or frame boundary");
+                let space = start + run - out.len();
+                if length > space {
+                    // A section's last frame may be cut short, in the middle
+                    // of a match, by the stated uncompressed length.
+                    if start + run != output_len {
+                        return Err("match crosses a block or frame boundary");
+                    }
+                    length = space;
                 }
                 for _ in 0..length {
                     out.push(out[out.len() - offset]);
