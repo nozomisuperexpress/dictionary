@@ -96,6 +96,24 @@ main {
 
 #article > button, select { font: inherit; margin-top: 8px; padding: 6px 12px; }
 
+#results small { margin-left: 8px; opacity: 0.6; font-size: 12px; }
+
+#article.reading { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+
+#article.reading nav {
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+#article.reading nav button { font: inherit; font-size: 13px; white-space: nowrap; padding: 6px 10px; }
+
+#article.reading nav button[aria-current] { background: var(--selected); }
+
+#article.reading iframe { flex: 1; width: 100%; border: 0; background: white; }
+
 /* Phones held upright: list above, article below. */
 @media (max-width: 600px) {
   main {

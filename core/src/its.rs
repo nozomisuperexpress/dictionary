@@ -1,4 +1,5 @@
-//! Reader for Microsoft InfoTech Storage containers (`ITSF`: `.chm`, `.its`).
+//! Reader for Microsoft InfoTech Storage containers: the `ITSF` form used by
+//! `.chm` files and the newer `ITOLITLS` form.
 //!
 //! A container holds named internal files. Section 0 is stored as is; other
 //! sections are usually LZX compressed.
@@ -11,9 +12,6 @@ use crate::lzx;
 
 /// Limit on any single structure read into memory.
 const MAX_BLOCK: u64 = 256 * 1024 * 1024;
-
-const RESET_TABLE: &str =
-    "Transform/{7FC28940-9D31-11D0-9B27-00A0C91E9C7C}/InstanceData/ResetTable";
 
 #[derive(Debug)]
 pub struct Error(pub String);
@@ -59,9 +57,26 @@ struct Compression {
     frames: Vec<u64>,
 }
 
+/// Which of the two container layouts a file uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Itsf,
+    ItolItls,
+}
+
+/// What the file header says, whichever layout it has.
+struct Header {
+    format: Format,
+    version: u32,
+    language: u32,
+    content_offset: u64,
+    entries: Vec<Entry>,
+}
+
 pub struct ItsFile<R> {
     reader: R,
     pub file_len: u64,
+    pub format: Format,
     pub version: u32,
     pub language: u32,
     content_offset: u64,
@@ -81,11 +96,11 @@ fn u16_at(data: &[u8], at: usize) -> Result<u16, Error> {
     }
 }
 
-fn u32_at(data: &[u8], at: usize) -> Result<u32, Error> {
+pub(crate) fn u32_at(data: &[u8], at: usize) -> Result<u32, Error> {
     Ok(u32::from(u16_at(data, at)?) | u32::from(u16_at(data, at + 2)?) << 16)
 }
 
-fn u64_at(data: &[u8], at: usize) -> Result<u64, Error> {
+pub(crate) fn u64_at(data: &[u8], at: usize) -> Result<u64, Error> {
     Ok(u64::from(u32_at(data, at)?) | u64::from(u32_at(data, at + 4)?) << 32)
 }
 
@@ -115,30 +130,26 @@ fn read_range<R: Read + Seek>(reader: &mut R, offset: u64, length: u64) -> Resul
     Ok(data)
 }
 
-fn parse_directory(directory: &[u8]) -> Result<Vec<Entry>, Error> {
-    if !directory.starts_with(b"ITSP") {
-        return fail("directory header (ITSP) not found");
-    }
-    let header_len = u32_at(directory, 0x08)? as usize;
-    let chunk_size = u32_at(directory, 0x10)? as usize;
-    if chunk_size < 0x20 {
+/// Reads the entries of every listing chunk. Index chunks are skipped.
+fn parse_chunks(
+    chunks: &[u8],
+    chunk_size: usize,
+    tag: &[u8],
+    first_entry: usize,
+) -> Result<Vec<Entry>, Error> {
+    if chunk_size <= first_entry {
         return fail("directory chunk size is too small");
     }
-    let Some(chunks) = directory.get(header_len..) else {
-        return fail("directory is truncated");
-    };
-
     let mut entries = Vec::new();
     for chunk in chunks.chunks_exact(chunk_size) {
-        // Only listing chunks hold entries; index chunks are skipped.
-        if !chunk.starts_with(b"PMGL") {
+        if !chunk.starts_with(tag) {
             continue;
         }
         let unused = u32_at(chunk, 4)? as usize;
         let Some(body) = chunk_size.checked_sub(unused).and_then(|n| chunk.get(..n)) else {
             return fail("directory chunk is malformed");
         };
-        let mut at = 0x14;
+        let mut at = first_entry;
         while at < body.len() {
             let name_len = encoded_int(body, &mut at)? as usize;
             let Some(name) = at.checked_add(name_len).and_then(|end| body.get(at..end)) else {
@@ -155,6 +166,77 @@ fn parse_directory(directory: &[u8]) -> Result<Vec<Entry>, Error> {
         }
     }
     Ok(entries)
+}
+
+fn parse_itsf<R: Read + Seek>(reader: &mut R, header: &[u8]) -> Result<Header, Error> {
+    let version = u32_at(header, 0x04)?;
+    let directory_offset = u64_at(header, 0x48)?;
+    let directory_len = u64_at(header, 0x50)?;
+    let content_offset = if version >= 3 {
+        u64_at(header, 0x58)?
+    } else {
+        directory_offset.saturating_add(directory_len)
+    };
+
+    let directory = read_range(reader, directory_offset, directory_len)?;
+    if !directory.starts_with(b"ITSP") {
+        return fail("directory header (ITSP) not found");
+    }
+    let header_len = u32_at(&directory, 0x08)? as usize;
+    let chunk_size = u32_at(&directory, 0x10)? as usize;
+    let Some(chunks) = directory.get(header_len..) else {
+        return fail("directory is truncated");
+    };
+    Ok(Header {
+        format: Format::Itsf,
+        version,
+        language: u32_at(header, 0x14)?,
+        content_offset,
+        entries: parse_chunks(chunks, chunk_size, b"PMGL", 0x14)?,
+    })
+}
+
+fn parse_itol<R: Read + Seek>(reader: &mut R, header: &[u8]) -> Result<Header, Error> {
+    let version = u32_at(header, 0x08)?;
+    // The primary header is followed by a table locating five pieces,
+    // then by a secondary header.
+    let table = u64::from(u32_at(header, 0x0C)?);
+    let pieces = u64::from(u32_at(header, 0x10)?);
+    let secondary_len = u64::from(u32_at(header, 0x14)?);
+    if !(2..=16).contains(&pieces) || table > 0x1000 || secondary_len > 0x1000 {
+        return fail("unexpected ITOLITLS header");
+    }
+    let rest = read_range(reader, table, pieces * 16 + secondary_len)?;
+    // Piece 1 is the directory.
+    let directory_offset = u64_at(&rest, 16)?;
+    let directory_len = u64_at(&rest, 24)?;
+
+    let secondary = rest.get(pieces as usize * 16..).unwrap_or_default();
+    let caol = u32_at(secondary, 4)? as usize;
+    let itsf = caol + 0x30;
+    if secondary.get(caol..caol + 4) != Some(b"CAOL".as_slice())
+        || secondary.get(itsf..itsf + 4) != Some(b"ITSF".as_slice())
+    {
+        return fail("secondary header not recognised");
+    }
+    let content_offset = u64_at(secondary, itsf + 0x10)?;
+    let language = u32_at(secondary, itsf + 0x1C)?;
+
+    let directory = read_range(reader, directory_offset, directory_len)?;
+    if !directory.starts_with(b"IFCM") {
+        return fail("directory header (IFCM) not found");
+    }
+    let chunk_size = u32_at(&directory, 0x08)? as usize;
+    let Some(chunks) = directory.get(0x20..) else {
+        return fail("directory is truncated");
+    };
+    Ok(Header {
+        format: Format::ItolItls,
+        version,
+        language,
+        content_offset,
+        entries: parse_chunks(chunks, chunk_size, b"AOLL", 0x30)?,
+    })
 }
 
 fn parse_name_list(data: &[u8]) -> Result<Vec<String>, Error> {
@@ -183,28 +265,19 @@ fn hex(data: &[u8]) -> String {
 impl<R: Read + Seek> ItsFile<R> {
     pub fn open(mut reader: R) -> Result<Self, Error> {
         let file_len = reader.seek(SeekFrom::End(0))?;
-        let header = read_range(&mut reader, 0, file_len.min(0x60))?;
-        if !header.starts_with(b"ITSF") {
-            let start = &header[..header.len().min(16)];
-            let kind = if start.starts_with(b"ITOL") {
-                "This is the newer ITOLITLS container, which is not supported yet."
-            } else {
-                "This is not an InfoTech Storage file."
-            };
-            return fail(format!("{kind} First bytes: {}", hex(start)));
-        }
-        let version = u32_at(&header, 0x04)?;
-        let language = u32_at(&header, 0x14)?;
-        let directory_offset = u64_at(&header, 0x48)?;
-        let directory_len = u64_at(&header, 0x50)?;
-        let content_offset = if version >= 3 {
-            u64_at(&header, 0x58)?
+        let start = read_range(&mut reader, 0, file_len.min(0x60))?;
+        let header = if start.starts_with(b"ITSF") {
+            parse_itsf(&mut reader, &start)?
+        } else if start.starts_with(b"ITOLITLS") {
+            parse_itol(&mut reader, &start)?
         } else {
-            directory_offset.saturating_add(directory_len)
+            let first = &start[..start.len().min(16)];
+            return fail(format!(
+                "This is not an InfoTech Storage file. First bytes: {}",
+                hex(first)
+            ));
         };
-
-        let directory = read_range(&mut reader, directory_offset, directory_len)?;
-        let entries = parse_directory(&directory)?;
+        let entries = header.entries;
         let by_name = entries
             .iter()
             .enumerate()
@@ -214,9 +287,10 @@ impl<R: Read + Seek> ItsFile<R> {
         let mut file = ItsFile {
             reader,
             file_len,
-            version,
-            language,
-            content_offset,
+            format: header.format,
+            version: header.version,
+            language: header.language,
+            content_offset: header.content_offset,
             entries,
             by_name,
             sections: Vec::new(),
@@ -273,11 +347,11 @@ impl<R: Read + Seek> ItsFile<R> {
                 hex(&control)
             ));
         }
-        // Version 2 counts sizes in frames, version 1 in bytes.
-        let unit = if u32_at(&control, 0x08)? == 2 {
-            lzx::FRAME_SIZE as u64
-        } else {
-            1
+        // Version 1 counts sizes in bytes, versions 2 and 3 in frames.
+        let unit = match u32_at(&control, 0x08)? {
+            1 => 1,
+            2 | 3 => lzx::FRAME_SIZE as u64,
+            other => return fail(format!("unknown compression version {other}")),
         };
         let reset = u64::from(u32_at(&control, 0x0C)?) * unit;
         let window = u64::from(u32_at(&control, 0x10)?) * unit;
@@ -286,7 +360,18 @@ impl<R: Read + Seek> ItsFile<R> {
             return fail("unsupported compression settings");
         }
 
-        let table = self.read_stored(&format!("{prefix}{RESET_TABLE}"))?;
+        // The folder name holds an identifier that differs between layouts.
+        let transform = format!("{prefix}Transform/");
+        let Some(table_name) = self
+            .entries
+            .iter()
+            .map(|e| &e.name)
+            .find(|n| n.starts_with(&transform) && n.ends_with("/InstanceData/ResetTable"))
+            .cloned()
+        else {
+            return fail(format!("section {name} has no reset table"));
+        };
+        let table = self.read_stored(&table_name)?;
         let count = u32_at(&table, 0x04)? as usize;
         let table_start = u32_at(&table, 0x0C)? as usize;
         let uncompressed_len = u64_at(&table, 0x10)?;
@@ -398,7 +483,7 @@ impl<R: Read + Seek> ItsFile<R> {
 
         let mut text = String::new();
         let _ = writeln!(text, "File size: {} bytes", self.file_len);
-        let _ = writeln!(text, "ITSF version: {}", self.version);
+        let _ = writeln!(text, "Format: {:?}, version {}", self.format, self.version);
         let _ = writeln!(text, "Language ID: 0x{:04x}", self.language);
         let _ = writeln!(text, "Directory entries: {}", self.entries.len());
         let _ = writeln!(text, "Sections: {}", self.sections.join(", "));

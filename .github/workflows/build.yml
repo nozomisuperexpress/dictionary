@@ -12,26 +12,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
+  reader:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: lts/*
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
       - run: cargo test --manifest-path core/Cargo.toml
       - name: Compare the container reader with 7-Zip
         shell: pwsh
         run: |
           cargo build --release --manifest-path core/Cargo.toml
           # Compressed help files that happen to be installed on the runner.
-          $roots = "$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:windir\Help", "C:\hostedtoolcache"
+          $roots = "$env:ProgramFiles\7-Zip", "${env:ProgramFiles(x86)}\NSIS",
+            "$env:windir\Help", "$env:ProgramFiles\Git", "C:\Strawberry"
           $samples = Get-ChildItem $roots -Recurse -Filter *.chm -ErrorAction SilentlyContinue |
-            Sort-Object Length -Unique | Select-Object -First 30
+            Select-Object -First 30
           if (-not $samples) { throw "No help files found to compare against." }
           $tested = 0
           $failed = 0
@@ -49,6 +45,18 @@ jobs:
           Write-Host "Compared $tested files, $failed with differences."
           if ($tested -eq 0 -or $failed -gt 0) { exit 1 }
           exit 0
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - run: npm install --no-audit --no-fund
       - run: npm run tauri build -- --no-bundle
       - uses: actions/upload-artifact@v6

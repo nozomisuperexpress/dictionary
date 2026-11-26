@@ -6,7 +6,7 @@
 
 use std::io::Cursor;
 
-use dict_core::its::ItsFile;
+use dict_core::its::{Format, ItsFile};
 use dict_core::lzx;
 
 const WINDOW_BITS: u32 = 16;
@@ -177,7 +177,7 @@ impl Encoder {
                 self.bits.put(usize::from(byte), 9);
                 self.data.push(byte);
             }
-            if self.data.len() % FRAME == 0 {
+            if self.data.len().is_multiple_of(FRAME) {
                 self.bits.align();
             }
         }
@@ -397,6 +397,59 @@ fn reads_both_sections() {
     let report = its.report();
     assert!(report.contains("/across"), "{report}");
     assert!(!report.contains("failed"), "{report}");
+}
+
+/// The same data in the newer `ITOLITLS` layout.
+fn newer_layout(old: &[u8]) -> Vec<u8> {
+    let directory_len = u64::from_le_bytes(old[0x50..0x58].try_into().unwrap()) as usize;
+    let listing = &old[0x60 + 0x54..0x60 + directory_len];
+    let body = &old[0x60 + directory_len..];
+
+    // Same entries, in a chunk with the longer header.
+    let size = 0x2000;
+    let unused = u32::from_le_bytes(listing[4..8].try_into().unwrap()) as usize;
+    let entries = &listing[0x14..listing.len() - unused];
+    let mut chunk = vec![0; size];
+    chunk[..4].copy_from_slice(b"AOLL");
+    chunk[4..8].copy_from_slice(&((size - 0x30 - entries.len()) as u32).to_le_bytes());
+    chunk[0x30..0x30 + entries.len()].copy_from_slice(entries);
+
+    let mut file = vec![0; 0x28 + 5 * 16 + 0xE8];
+    file[..8].copy_from_slice(b"ITOLITLS");
+    for (at, value) in [(0x08, 1u32), (0x0C, 0x28), (0x10, 5), (0x14, 0xE8)] {
+        file[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let secondary = 0x28 + 5 * 16;
+    let caol = secondary + 0x98;
+    file[secondary + 4..secondary + 8].copy_from_slice(&0x98u32.to_le_bytes());
+    file[caol..caol + 4].copy_from_slice(b"CAOL");
+    let itsf = caol + 0x30;
+    file[itsf..itsf + 4].copy_from_slice(b"ITSF");
+    file[itsf + 0x1C..itsf + 0x20].copy_from_slice(&0x411u32.to_le_bytes());
+
+    let content = file.len() as u64;
+    file[itsf + 0x10..itsf + 0x18].copy_from_slice(&content.to_le_bytes());
+    file.extend_from_slice(body);
+
+    let directory = file.len() as u64;
+    let mut header = vec![0; 0x20];
+    header[..4].copy_from_slice(b"IFCM");
+    header[8..12].copy_from_slice(&(size as u32).to_le_bytes());
+    file.extend(header);
+    file.extend(chunk);
+    file[0x38..0x40].copy_from_slice(&directory.to_le_bytes());
+    file[0x40..0x48].copy_from_slice(&(0x20 + size as u64).to_le_bytes());
+    file
+}
+
+#[test]
+fn reads_the_newer_layout() {
+    let (old, all) = sample();
+    let mut its = ItsFile::open(Cursor::new(newer_layout(&old))).unwrap();
+    assert_eq!(its.format, Format::ItolItls);
+    assert_eq!(its.language, 0x411);
+    assert_eq!(its.read("/$plain", u64::MAX).unwrap(), b"stored as is");
+    assert!(its.read("/across", u64::MAX).unwrap() == all[2 * FRAME - 10..4 * FRAME + 10]);
 }
 
 #[test]

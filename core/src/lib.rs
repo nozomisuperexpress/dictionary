@@ -3,6 +3,8 @@
 //!
 //! Nothing here depends on Tauri or on any operating system.
 
+pub mod article;
+pub mod index;
 pub mod its;
 pub mod lzx;
 
@@ -79,6 +81,20 @@ pub fn fold(text: &str) -> String {
     text.trim().chars().map(fold_char).collect()
 }
 
+/// How well a folded key matches a folded query: 0 exact, 1 prefix,
+/// 2 substring.
+pub(crate) fn rank(key: &str, query: &str) -> Option<u8> {
+    if key == query {
+        Some(0)
+    } else if key.starts_with(query) {
+        Some(1)
+    } else if key.contains(query) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
 /// Returns matching entries: exact matches, then prefixes, then substrings.
 /// An empty query returns every entry.
 pub fn search<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
@@ -93,17 +109,7 @@ pub fn search<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> {
             [entry.headword, entry.reading]
                 .iter()
                 .map(|key| fold(key))
-                .filter_map(|key| {
-                    if key == query {
-                        Some(0)
-                    } else if key.starts_with(&query) {
-                        Some(1)
-                    } else if key.contains(&query) {
-                        Some(2)
-                    } else {
-                        None
-                    }
-                })
+                .filter_map(|key| rank(&key, &query))
                 .min()
                 .map(|rank| (rank, entry))
         })

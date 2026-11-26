@@ -1,6 +1,9 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::sync::Mutex;
 
+use dict_core::article;
+use dict_core::index::{dictionary_name, Index};
 use dict_core::its::ItsFile;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -11,18 +14,24 @@ const LIST_LIMIT: usize = 500;
 /// How much of an internal file the preview reads.
 const PREVIEW_LIMIT: u64 = 64 * 1024;
 
-/// The container that is currently open, if any.
+/// How many headwords a search shows.
+const RESULT_LIMIT: usize = 200;
+
+struct Loaded {
+    container: ItsFile<File>,
+    /// Present when the container is a dictionary.
+    index: Option<Index>,
+}
+
+/// The file that is currently open, if any.
 #[derive(Default)]
-struct OpenFile(Mutex<Option<ItsFile<File>>>);
+struct OpenFile(Mutex<Option<Loaded>>);
 
 impl OpenFile {
-    fn with<T>(
-        &self,
-        action: impl FnOnce(&mut ItsFile<File>) -> Result<T, String>,
-    ) -> Result<T, String> {
+    fn with<T>(&self, action: impl FnOnce(&mut Loaded) -> Result<T, String>) -> Result<T, String> {
         let mut guard = self.0.lock().map_err(|_| "internal lock error")?;
         match guard.as_mut() {
-            Some(file) => action(file),
+            Some(loaded) => action(loaded),
             None => Err("No file is open.".into()),
         }
     }
@@ -39,6 +48,34 @@ struct Hit {
 struct Summary {
     size: u64,
     files: usize,
+    /// Number of headwords, if the file is a dictionary.
+    headwords: Option<usize>,
+}
+
+/// One article a headword leads to.
+#[derive(serde::Serialize)]
+struct Target {
+    dictionary: &'static str,
+    title: String,
+    file: String,
+}
+
+#[derive(serde::Serialize)]
+struct Found {
+    word: String,
+    targets: Vec<Target>,
+}
+
+#[derive(serde::Serialize)]
+struct Results {
+    total: usize,
+    items: Vec<Found>,
+}
+
+#[derive(serde::Serialize)]
+struct Page {
+    html: String,
+    anchor: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -94,7 +131,14 @@ async fn open_container(
         .fs()
         .open(path, options)
         .map_err(|error| format!("Could not open the file: {error}"))?;
-    let container = ItsFile::open(file).map_err(|error| error.to_string())?;
+    let mut container = ItsFile::open(file).map_err(|error| error.to_string())?;
+    let index = if Index::present(&container) {
+        let index = Index::load(&mut container)
+            .map_err(|error| format!("Could not read the headword index: {error}"))?;
+        Some(index)
+    } else {
+        None
+    };
     let summary = Summary {
         size: container.file_len,
         files: container
@@ -102,15 +146,63 @@ async fn open_container(
             .iter()
             .filter(|e| is_file(&e.name))
             .count(),
+        headwords: index.as_ref().map(|index| index.headwords.len()),
     };
-    *open.0.lock().map_err(|_| "internal lock error")? = Some(container);
+    *open.0.lock().map_err(|_| "internal lock error")? = Some(Loaded { container, index });
     Ok(Some(summary))
+}
+
+#[tauri::command]
+async fn lookup(query: String, open: State<'_, OpenFile>) -> Result<Results, String> {
+    open.with(|loaded| {
+        let index = loaded
+            .index
+            .as_ref()
+            .ok_or("This file is not a dictionary.")?;
+        let (positions, total) = index.search(&query, RESULT_LIMIT);
+        // A word listed under both its reading and its written form leads to
+        // the same articles; show it once.
+        let mut seen = HashSet::new();
+        let items = positions
+            .into_iter()
+            .map(|position| &index.headwords[position])
+            .filter(|headword| {
+                let mut ids = headword.ids.clone();
+                ids.sort_unstable();
+                seen.insert(ids)
+            })
+            .map(|headword| Found {
+                word: headword.word.clone(),
+                targets: headword
+                    .ids
+                    .iter()
+                    .filter_map(|&id| {
+                        index.article(id).map(|article| Target {
+                            dictionary: dictionary_name(id),
+                            title: article.title.clone(),
+                            file: article.file.clone(),
+                        })
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(Results { total, items })
+    })
+}
+
+#[tauri::command]
+async fn read_article(target: String, open: State<'_, OpenFile>) -> Result<Page, String> {
+    open.with(|loaded| {
+        let (html, anchor) =
+            article::load(&mut loaded.container, &target).map_err(|error| error.to_string())?;
+        Ok(Page { html, anchor })
+    })
 }
 
 #[tauri::command]
 async fn list_files(filter: String, open: State<'_, OpenFile>) -> Result<Listing, String> {
     let filter = dict_core::fold(&filter);
-    open.with(|container| {
+    open.with(|Loaded { container, .. }| {
         let mut listing = Listing {
             matched: 0,
             items: Vec::new(),
@@ -134,7 +226,7 @@ async fn list_files(filter: String, open: State<'_, OpenFile>) -> Result<Listing
 
 #[tauri::command]
 async fn read_file(name: String, open: State<'_, OpenFile>) -> Result<Preview, String> {
-    open.with(|container| {
+    open.with(|Loaded { container, .. }| {
         let length = container.find(&name).map_or(0, |entry| entry.length);
         let bytes = container
             .read(&name, PREVIEW_LIMIT)
@@ -145,7 +237,7 @@ async fn read_file(name: String, open: State<'_, OpenFile>) -> Result<Preview, S
 
 #[tauri::command]
 async fn report(open: State<'_, OpenFile>) -> Result<String, String> {
-    open.with(|container| Ok(container.report()))
+    open.with(|loaded| Ok(loaded.container.report()))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -157,6 +249,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             search,
             open_container,
+            lookup,
+            read_article,
             list_files,
             read_file,
             report

@@ -1,13 +1,19 @@
 //! Command-line access to `.its` and `.chm` containers.
 //!
 //!     itsdump <container>                      print a report
+//!     itsdump get <container> <name>           write one internal file to output
+//!     itsdump check <container>                read every internal file
+//!     itsdump search <container> <word>        look a word up
 //!     itsdump verify <container> <folder>      compare with files that another
 //!                                              program extracted into <folder>
 
 use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use dict_core::article;
+use dict_core::index::{dictionary_name, Index};
 use dict_core::its::ItsFile;
 
 fn files_under(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -63,6 +69,58 @@ fn verify(container: &str, folder: &str) -> Result<bool, Box<dyn std::error::Err
     Ok(different == 0 && same > 0)
 }
 
+/// Reads everything, which exercises every compressed interval.
+fn check(container: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut its = ItsFile::open(File::open(container)?)?;
+    let mut entries: Vec<_> = its.entries().to_vec();
+    entries.sort_by_key(|e| (e.section, e.offset));
+
+    let (mut read, mut bytes, mut failed) = (0u64, 0u64, 0u64);
+    for entry in entries.iter().filter(|e| !e.name.ends_with('/')) {
+        match its.read(&entry.name, u64::MAX) {
+            Ok(data) => {
+                read += 1;
+                bytes += data.len() as u64;
+            }
+            Err(error) => {
+                failed += 1;
+                if failed <= 20 {
+                    println!("FAILED: {}: {error}", entry.name);
+                }
+            }
+        }
+    }
+    println!("{read} files, {bytes} bytes read; {failed} failed");
+    Ok(failed == 0)
+}
+
+fn search(container: &str, word: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut its = ItsFile::open(File::open(container)?)?;
+    let index = Index::load(&mut its)?;
+    let (found, total) = index.search(word, 15);
+    println!("{total} of {} headwords match", index.headwords.len());
+    for position in found {
+        let headword = &index.headwords[position];
+        println!("{}", headword.word);
+        for &id in &headword.ids {
+            match index.article(id) {
+                Some(a) => {
+                    let (page, _) = article::load(&mut its, &a.file)?;
+                    println!(
+                        "    {} {id} {} -> {} ({} bytes)",
+                        dictionary_name(id),
+                        a.title,
+                        a.file,
+                        page.len()
+                    );
+                }
+                None => println!("    {id} is missing from the catalog"),
+            }
+        }
+    }
+    Ok(total > 0)
+}
+
 fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
     match args {
         [container] => {
@@ -71,7 +129,19 @@ fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             Ok(true)
         }
         [command, container, folder] if command == "verify" => verify(container, folder),
-        _ => Err("usage: itsdump <container> | itsdump verify <container> <folder>".into()),
+        [command, container] if command == "check" => check(container),
+        [command, container, word] if command == "search" => search(container, word),
+        [command, container, name] if command == "get" => {
+            let mut its = ItsFile::open(File::open(container)?)?;
+            std::io::stdout().write_all(&its.read(name, u64::MAX)?)?;
+            Ok(true)
+        }
+        _ => Err(
+            "usage: itsdump <container> | itsdump get <container> <name> | \
+                  itsdump check <container> | \
+                  itsdump search <container> <word> | itsdump verify <container> <folder>"
+                .into(),
+        ),
     }
 }
 
