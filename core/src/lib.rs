@@ -81,6 +81,35 @@ pub fn fold(text: &str) -> String {
     text.trim().chars().map(fold_char).collect()
 }
 
+/// The file name at the end of a path or an Android content address, if it
+/// has a recognisable one.
+pub fn display_name(source: &str) -> Option<String> {
+    let last = source.rsplit(['/', '\\']).next().unwrap_or(source);
+    // Addresses carry the name percent-encoded, often with a folder in front.
+    let mut bytes = Vec::with_capacity(last.len());
+    let mut rest = last.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        let code = (byte == b'%' && source.contains("://"))
+            .then(|| tail.get(..2))
+            .flatten()
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match code {
+            Some(code) => {
+                bytes.push(code);
+                rest = &tail[2..];
+            }
+            None => {
+                bytes.push(byte);
+                rest = tail;
+            }
+        }
+    }
+    let decoded = String::from_utf8_lossy(&bytes);
+    let name = decoded.rsplit(['/', ':']).next().unwrap_or_default();
+    name.contains('.').then(|| name.to_string())
+}
+
 /// How well a folded key matches a folded query: 0 exact, 1 prefix,
 /// 2 substring.
 pub(crate) fn rank(key: &str, query: &str) -> Option<u8> {
@@ -164,5 +193,17 @@ mod tests {
     fn empty_and_missing_queries() {
         assert_eq!(words("  ").len(), SAMPLE.len());
         assert!(words("存在しない").is_empty());
+    }
+
+    #[test]
+    fn names_files_from_paths_and_addresses() {
+        let name = |s| display_name(s);
+        assert_eq!(name(r"C:\Books\bs02j.its").as_deref(), Some("bs02j.its"));
+        assert_eq!(name("/home/a/100%.its").as_deref(), Some("100%.its"));
+        assert_eq!(
+            name("content://x/document/primary%3ADownload%2Fbs02j.its").as_deref(),
+            Some("bs02j.its")
+        );
+        assert_eq!(name("content://x/document/msf%3A1000000033"), None);
     }
 }

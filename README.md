@@ -2,8 +2,8 @@
 
 A small dictionary viewer for Windows and Android, built with
 [Tauri 2](https://v2.tauri.app/): Rust for lookup, plain HTML and JavaScript for
-the interface. It opens an InfoTech Storage dictionary (`.its`) that you supply,
-and searches its headwords. Until a file is open it shows a few made-up sample
+the interface. It opens InfoTech Storage dictionaries (`.its`) that you supply, and
+searches their headwords. Until a file is open it shows a few made-up sample
 entries.
 
 ## Getting a build
@@ -20,15 +20,22 @@ code-signed, so Windows may warn before running it.
 installing from that source. Each build is signed with a new throwaway key, so
 uninstall the previous test build before installing a newer one.
 
-## Opening a file
+## Opening files
 
-Press **開く / Open…** and choose the file. For a dictionary, type a word to
-search, and tap the buttons above an article to switch dictionaries. For any other
-container (such as a `.chm` help file) the list shows the files inside it.
-**Report** produces a text summary of the file's structure.
+Press **開く / Open…** and choose one or more files. Press it again to open more;
+all open dictionaries are searched together. Type a word to search, and tap the
+buttons above an article to switch between the articles for it.
 
-Not supported yet: pronunciation audio, full-text search, and remembering the
-last file. Articles that use the original program's symbol fonts may show some
+The bar under the search box lists the open files. **✕** closes one. Tapping a
+file's name shows the files inside it (also for other containers, such as `.chm`
+help files), with a **Report** button that produces a text summary of its
+structure. **検索 / Search** goes back to searching.
+
+**A−** and **A＋** change the text size, as do Ctrl with `-` / `+` / `0` and
+Ctrl with the mouse wheel. The size is remembered.
+
+Not supported yet: pronunciation audio, full-text search, and remembering which
+files were open. Articles that use the original program's symbol fonts may show some
 characters incorrectly.
 
 The same report is available on the command line:

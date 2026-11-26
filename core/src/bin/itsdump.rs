@@ -3,7 +3,8 @@
 //!     itsdump <container>                      print a report
 //!     itsdump get <container> <name>           write one internal file to output
 //!     itsdump check <container>                read every internal file
-//!     itsdump search <container> <word>        look a word up
+//!     itsdump search <container> <word> [<container>...]
+//!                                              look a word up
 //!     itsdump verify <container> <folder>      compare with files that another
 //!                                              program extracted into <folder>
 
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use dict_core::article;
-use dict_core::index::{dictionary_name, Index};
+use dict_core::index::{search_all, Index};
 use dict_core::its::ItsFile;
 
 fn files_under(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -94,21 +95,28 @@ fn check(container: &str) -> Result<bool, Box<dyn std::error::Error>> {
     Ok(failed == 0)
 }
 
-fn search(container: &str, word: &str) -> Result<bool, Box<dyn std::error::Error>> {
-    let mut its = ItsFile::open(File::open(container)?)?;
-    let index = Index::load(&mut its)?;
-    let (found, total) = index.search(word, 15);
-    println!("{total} of {} headwords match", index.headwords.len());
-    for position in found {
-        let headword = &index.headwords[position];
-        println!("{}", headword.word);
-        for &id in &headword.ids {
-            match index.article(id) {
+/// Searches one or more dictionaries together, as the app does.
+fn search(containers: &[&String], word: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut files = Vec::new();
+    let mut indexes = Vec::new();
+    for container in containers {
+        let mut its = ItsFile::open(File::open(container)?)?;
+        indexes.push(Index::load(&mut its)?);
+        files.push(its);
+    }
+    let all: Vec<&Index> = indexes.iter().collect();
+    let (rows, total) = search_all(&all, word, 15);
+    let headwords: usize = all.iter().map(|index| index.headwords.len()).sum();
+    println!("{total} of {headwords} headwords match");
+    for row in rows {
+        println!("{}", row.word);
+        for (which, id) in row.targets {
+            match all[which].article(id) {
                 Some(a) => {
-                    let (page, _) = article::load(&mut its, &a.file)?;
+                    let (page, _) = article::load(&mut files[which], &a.file)?;
                     println!(
-                        "    {} {id} {} -> {} ({} bytes)",
-                        dictionary_name(id),
+                        "    [{which}] {} {id} {} -> {} ({} bytes)",
+                        all[which].dictionary_name(id),
                         a.title,
                         a.file,
                         page.len()
@@ -130,7 +138,10 @@ fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         }
         [command, container, folder] if command == "verify" => verify(container, folder),
         [command, container] if command == "check" => check(container),
-        [command, container, word] if command == "search" => search(container, word),
+        [command, container, word, more @ ..] if command == "search" => {
+            let containers: Vec<_> = std::iter::once(container).chain(more).collect();
+            search(&containers, word)
+        }
         [command, container, name] if command == "get" => {
             let mut its = ItsFile::open(File::open(container)?)?;
             std::io::stdout().write_all(&its.read(name, u64::MAX)?)?;
@@ -139,7 +150,7 @@ fn run(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
         _ => Err(
             "usage: itsdump <container> | itsdump get <container> <name> | \
                   itsdump check <container> | \
-                  itsdump search <container> <word> | itsdump verify <container> <folder>"
+                  itsdump search <container> <word> [<container>...] | itsdump verify <container> <folder>"
                 .into(),
         ),
     }

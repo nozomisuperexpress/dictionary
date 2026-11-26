@@ -11,8 +11,12 @@
     <button id="open" type="button">開く / Open…</button>
     <input id="query" type="search" lang="ja" placeholder="検索 / Search"
            autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search">
-    <button id="report" type="button" hidden>Report</button>
+    <div id="sizes" role="group" aria-label="文字の大きさ / Text size">
+      <button id="smaller" type="button" title="文字を小さく / Smaller text (Ctrl −)">A−</button>
+      <button id="larger" type="button" title="文字を大きく / Larger text (Ctrl +)">A＋</button>
+    </div>
   </header>
+  <nav id="shelf" aria-label="Open files" hidden></nav>
   <main>
     <ul id="results"></ul>
     <article id="article"></article>

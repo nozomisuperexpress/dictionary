@@ -1,4 +1,8 @@
 :root {
+  /* Set from the text size buttons. */
+  --scale: 1;
+  /* Buttons grow less than the text being read, to leave room for it. */
+  font-size: calc(16px * min(var(--scale), 1.5));
   color-scheme: light dark;
   --line: color-mix(in srgb, CanvasText 20%, transparent);
   --selected: color-mix(in srgb, Highlight 30%, transparent);
@@ -8,6 +12,7 @@
 * { box-sizing: border-box; }
 
 body {
+  font-size: 1rem;
   margin: 0;
   height: 100vh;
   height: 100dvh;
@@ -19,18 +24,41 @@ body {
 
 header {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px;
   border-bottom: 1px solid var(--line);
 }
 
-header button { font: inherit; white-space: nowrap; }
+header button, #shelf button { font: inherit; white-space: nowrap; min-height: 44px; }
+
+#sizes { display: flex; gap: 4px; }
+
+#sizes button { min-width: 3em; }
+
+#shelf {
+  display: flex;
+  /* One line that scrolls sideways, however many files are open. */
+  gap: 8px;
+  flex: none;
+  overflow-x: auto;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+#shelf[hidden] { display: none; }
+
+#shelf span { display: flex; flex: none; max-width: min(100%, 18em); }
+
+#shelf span button:first-child { overflow: hidden; text-overflow: ellipsis; }
+
+#shelf button[aria-current] { background: var(--selected); }
 
 input {
-  flex: 1;
+  flex: 1 1 8em;
   min-width: 0;
   font: inherit;
-  font-size: 18px;
+  font-size: 1.125rem;
   padding: 10px;
 }
 
@@ -47,6 +75,7 @@ main {
   list-style: none;
   overflow: auto;
   border-right: 1px solid var(--line);
+  font-size: calc(16px * min(var(--scale), 2));
 }
 
 #results button {
@@ -69,13 +98,14 @@ main {
   overflow: auto;
   padding: 0 16px 16px;
   line-height: 1.8;
+  font-size: calc(16px * var(--scale));
 }
 
-#status { margin: 0; padding: 4px 12px; font-size: 13px; border-top: 1px solid var(--line); }
+#status { margin: 0; padding: 4px 12px; font-size: 0.8125rem; border-top: 1px solid var(--line); }
 
-#article h2 { font-size: 16px; overflow-wrap: anywhere; }
+#article h2 { font-size: 1em; overflow-wrap: anywhere; }
 
-.preview pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.preview pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8125em; }
 
 .preview iframe {
   width: 100%;
@@ -90,13 +120,13 @@ main {
   height: 70vh;
   margin-top: 8px;
   font-family: monospace;
-  font-size: 12px;
+  font-size: 0.75em;
   white-space: pre;
 }
 
 #article > button, select { font: inherit; margin-top: 8px; padding: 6px 12px; }
 
-#results small { margin-left: 8px; opacity: 0.6; font-size: 12px; }
+#results small { margin-left: 8px; opacity: 0.6; font-size: 0.75em; }
 
 #article.reading { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 
@@ -108,7 +138,9 @@ main {
   border-bottom: 1px solid var(--line);
 }
 
-#article.reading nav button { font: inherit; font-size: 13px; white-space: nowrap; padding: 6px 10px; }
+#article.reading nav button { font: inherit; font-size: 0.8125rem; white-space: nowrap; padding: 6px 10px; }
+
+#article.reading nav small { margin-left: 6px; opacity: 0.6; }
 
 #article.reading nav button[aria-current] { background: var(--selected); }
 
@@ -121,4 +153,8 @@ main {
     grid-template-rows: minmax(0, 40%) minmax(0, 1fr);
   }
   #results { border-right: 0; border-bottom: 2px solid var(--line); }
+  :root { font-size: calc(16px * min(var(--scale), 1.25)); }
+  /* The search box gets a line to itself. */
+  input { order: 1; flex-basis: 100%; }
+  #sizes { margin-left: auto; }
 }

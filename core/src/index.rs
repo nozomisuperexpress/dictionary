@@ -3,7 +3,7 @@
 //! Both are stored as B-trees, each inside a nested container of its own: the
 //! leaf chunks (`AOLL`) hold records of a key followed by a list of values.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
 use crate::its::{u32_at, u64_at, Error, ItsFile};
@@ -11,6 +11,8 @@ use crate::{fold, rank};
 
 const HEADWORDS: &str = "/$WWDefKeyIdx/BTREE";
 const CATALOG: &str = "/$WW$CTCATALOG/BTREE";
+/// Windows language number for Japanese.
+const JAPANESE: u32 = 0x0411;
 
 fn fail<T>(message: &str) -> Result<T, Error> {
     Err(Error(message.to_string()))
@@ -38,6 +40,8 @@ pub struct Index {
     /// In the dictionary's own sort order.
     pub headwords: Vec<Headword>,
     articles: HashMap<u32, Article>,
+    /// Whether article numbers say which Bookshelf dictionary they belong to.
+    named: bool,
 }
 
 /// Big-endian base-128 number, as used by container directories.
@@ -222,9 +226,12 @@ impl Index {
     pub fn load<R: Read + Seek>(file: &mut ItsFile<R>) -> Result<Self, Error> {
         let headwords = parse_headwords(&file.read(HEADWORDS, u64::MAX)?)?;
         let articles = parse_catalog(&file.read(CATALOG, u64::MAX)?)?;
+        let groups: HashSet<u32> = articles.keys().map(|id| id / 1_000_000).collect();
+        let named = file.language == JAPANESE && [11, 12, 13].iter().all(|g| groups.contains(g));
         Ok(Index {
             headwords,
             articles,
+            named,
         })
     }
 
@@ -232,16 +239,38 @@ impl Index {
         self.articles.get(&id)
     }
 
+    /// Which dictionary an article belongs to, or nothing if this file does
+    /// not number its articles the way Japanese Bookshelf does.
+    pub fn dictionary_name(&self, id: u32) -> &'static str {
+        match id / 1_000_000 {
+            _ if !self.named => "",
+            11 => "英和",
+            12 => "和英",
+            13 => "国語",
+            14 => "用例",
+            _ => "",
+        }
+    }
+
     /// Positions of matching headwords: exact matches, then prefixes, then
     /// substrings, each group in dictionary order. Returns the first `limit`
     /// and the total number of matches.
     pub fn search(&self, query: &str, limit: usize) -> (Vec<usize>, usize) {
+        let (groups, total) = self.matches(query, limit);
+        let found = groups.into_iter().flatten().take(limit).collect();
+        (found, total)
+    }
+
+    /// Up to `limit` positions for each kind of match, and the number of
+    /// headwords that match in any way.
+    fn matches(&self, query: &str, limit: usize) -> ([Vec<usize>; 3], usize) {
         let query = fold(query);
+        let mut groups: [Vec<usize>; 3] = Default::default();
         if query.is_empty() {
             let all = self.headwords.len();
-            return ((0..all.min(limit)).collect(), all);
+            groups[0] = (0..all.min(limit)).collect();
+            return (groups, all);
         }
-        let mut groups: [Vec<usize>; 3] = Default::default();
         let mut total = 0;
         for (position, headword) in self.headwords.iter().enumerate() {
             let best = headword.keys.iter().filter_map(|k| rank(k, &query)).min();
@@ -253,20 +282,91 @@ impl Index {
                 }
             }
         }
-        let found = groups.into_iter().flatten().take(limit).collect();
-        (found, total)
+        (groups, total)
     }
 }
 
-/// Which dictionary an article belongs to, judged by its number.
-pub fn dictionary_name(id: u32) -> &'static str {
-    match id / 1_000_000 {
-        11 => "英和",
-        12 => "和英",
-        13 => "国語",
-        14 => "用例",
-        _ => "",
+/// One line of results from a search of several dictionaries.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Row<'a> {
+    pub word: &'a str,
+    /// Articles, each as the position of its index in the list searched and
+    /// the article number. Grouped in the order of that list.
+    pub targets: Vec<(usize, u32)>,
+}
+
+/// Searches several dictionaries at once. A headword that more than one of
+/// them has becomes one row. Exact matches from all of them come first, then
+/// prefixes, then substrings; within each group the dictionaries take turns,
+/// each in its own order. Returns at most `limit` rows and the total number of
+/// matching headwords.
+pub fn search_all<'a>(indexes: &[&'a Index], query: &str, limit: usize) -> (Vec<Row<'a>>, usize) {
+    let mut total = 0;
+    let found: Vec<[Vec<usize>; 3]> = indexes
+        .iter()
+        .map(|index| {
+            let (groups, count) = index.matches(query, limit);
+            total += count;
+            groups
+        })
+        .collect();
+
+    let mut rows: Vec<Row<'a>> = Vec::new();
+    let mut row_of: HashMap<&str, usize> = HashMap::new();
+    // A word listed under both its reading and its written form leads to the
+    // same articles; show it once.
+    let mut seen = HashSet::new();
+    let mut add = |rows: &mut Vec<Row<'a>>, which: usize, headword: &'a Headword| {
+        let word = headword.word.as_str();
+        let row = row_of.get(word).copied();
+        if row.is_none() && rows.len() >= limit {
+            return;
+        }
+        let mut ids = headword.ids.clone();
+        ids.sort_unstable();
+        if !seen.insert((which, ids)) {
+            return;
+        }
+        let row = row.unwrap_or_else(|| {
+            row_of.insert(word, rows.len());
+            rows.push(Row {
+                word,
+                targets: Vec::new(),
+            });
+            rows.len() - 1
+        });
+        rows[row]
+            .targets
+            .extend(headword.ids.iter().map(|&id| (which, id)));
+    };
+
+    for rank in 0..3 {
+        let longest = found.iter().map(|g| g[rank].len()).max().unwrap_or(0);
+        for turn in 0..longest {
+            for (which, index) in indexes.iter().enumerate() {
+                if let Some(&position) = found[which][rank].get(turn) {
+                    add(&mut rows, which, &index.headwords[position]);
+                }
+            }
+        }
     }
+
+    // A dictionary may have a listed word further down than its share reached.
+    if indexes.len() > 1 {
+        let listed: HashSet<&str> = rows.iter().map(|row| row.word).collect();
+        for (which, index) in indexes.iter().enumerate() {
+            for headword in &index.headwords {
+                if listed.contains(headword.word.as_str()) {
+                    add(&mut rows, which, headword);
+                }
+            }
+        }
+    }
+    for row in &mut rows {
+        // Stable, so each dictionary's articles keep their order.
+        row.targets.sort_by_key(|&(which, _)| which);
+    }
+    (rows, total)
 }
 
 #[cfg(test)]
@@ -375,5 +475,50 @@ mod tests {
             }
             let _ = parse_headwords(&data[..at]);
         }
+    }
+
+    fn index(words: &[(&str, &[u32])]) -> Index {
+        Index {
+            headwords: words
+                .iter()
+                .map(|&(word, ids)| Headword {
+                    word: word.to_string(),
+                    keys: spellings(word),
+                    ids: ids.to_vec(),
+                })
+                .collect(),
+            articles: HashMap::new(),
+            named: false,
+        }
+    }
+
+    #[test]
+    fn merges_the_same_word_from_two_dictionaries() {
+        let first = index(&[("cat", &[1]), ("category", &[2])]);
+        let second = index(&[("bobcat", &[7]), ("cat", &[8, 9])]);
+        let (rows, total) = search_all(&[&first, &second], "cat", 10);
+        assert_eq!(total, 4);
+        let words: Vec<_> = rows.iter().map(|r| r.word).collect();
+        assert_eq!(words, ["cat", "category", "bobcat"]);
+        assert_eq!(rows[0].targets, [(0, 1), (1, 8), (1, 9)]);
+        assert_eq!(rows[2].targets, [(1, 7)]);
+    }
+
+    #[test]
+    fn dictionaries_take_turns_when_results_are_limited() {
+        let first = index(&[("ab", &[1]), ("ac", &[2]), ("ad", &[3]), ("ax", &[4])]);
+        let second = index(&[("ax", &[5]), ("ay", &[6])]);
+        let (rows, _) = search_all(&[&first, &second], "a", 2);
+        let words: Vec<_> = rows.iter().map(|r| r.word).collect();
+        assert_eq!(words, ["ab", "ax"]);
+        // The first dictionary has "ax" beyond its first two matches.
+        assert_eq!(rows[1].targets, [(0, 4), (1, 5)]);
+    }
+
+    #[test]
+    fn one_dictionary_shows_a_set_of_articles_once() {
+        let only = index(&[("こころ", &[1, 2]), ("こころ【心】", &[2, 1])]);
+        let (rows, total) = search_all(&[&only], "こころ", 10);
+        assert_eq!((rows.len(), total), (1, 2));
     }
 }

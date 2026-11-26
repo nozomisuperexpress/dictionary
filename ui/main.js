@@ -2,18 +2,82 @@ const invoke = window.__TAURI__.core.invoke;
 
 const query = document.getElementById("query");
 const openButton = document.getElementById("open");
-const reportButton = document.getElementById("report");
+const smallerButton = document.getElementById("smaller");
+const largerButton = document.getElementById("larger");
+const shelf = document.getElementById("shelf");
 const results = document.getElementById("results");
 const article = document.getElementById("article");
 const status = document.getElementById("status");
 
-// What the list shows: "samples" until a file is open, then "dictionary" or,
-// for a container without a headword index, "files".
-let mode = "samples";
+// The open files, as the app describes them.
+let files = [];
+// What is shown: "samples" while nothing is open, "dictionary" to search every
+// open dictionary, or the number of one file to look inside it.
+let view = "samples";
+// What was typed in each view, so that switching does not lose it.
+const typed = new Map();
 // Articles visited by following links, so that it is possible to go back.
 let history = [];
 let latestRequest = 0;
 let latestPreview = 0;
+
+// ---- Text size ---------------------------------------------------------
+
+const SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.4, 3];
+const NORMAL_SIZE = 1;
+
+function storedSize() {
+  try {
+    const found = SIZES.indexOf(Number(localStorage.getItem("textSize")));
+    return found < 0 ? NORMAL_SIZE : found;
+  } catch {
+    return NORMAL_SIZE;
+  }
+}
+
+let size = storedSize();
+
+// Articles set their own font sizes, so the whole page is enlarged.
+function sizeArticle(page) {
+  if (page?.documentElement) page.documentElement.style.zoom = SIZES[size];
+}
+
+function applySize() {
+  document.documentElement.style.setProperty("--scale", SIZES[size]);
+  for (const frame of article.querySelectorAll("iframe")) sizeArticle(frame.contentDocument);
+  smallerButton.disabled = size === 0;
+  largerButton.disabled = size === SIZES.length - 1;
+}
+
+function setSize(next) {
+  size = Math.max(0, Math.min(SIZES.length - 1, next));
+  applySize();
+  status.textContent = `文字の大きさ / Text size ${Math.round(SIZES[size] * 100)}%`;
+  try {
+    localStorage.setItem("textSize", SIZES[size]);
+  } catch {
+    // The size then lasts only until the app closes.
+  }
+}
+
+// Ctrl (or ⌘) with +, − or 0, and Ctrl with the mouse wheel. Articles are
+// separate pages, so each one needs these as well.
+function listenForSizeKeys(page) {
+  page.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    const next = { "+": size + 1, "=": size + 1, ";": size + 1, "-": size - 1, "0": NORMAL_SIZE };
+    if (!(event.key in next)) return;
+    event.preventDefault();
+    setSize(next[event.key]);
+  });
+  page.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    setSize(size + (event.deltaY < 0 ? 1 : -1));
+  }, { passive: false });
+}
+
+// ---- Building the page -------------------------------------------------
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -62,10 +126,15 @@ function renderEntries(hits) {
 
 // ---- Dictionary --------------------------------------------------------
 
-async function showArticle(found, target) {
+function fileName(id) {
+  return files.find((file) => file.id === id)?.name ?? "";
+}
+
+// A target is one article: the file it is in and its name there.
+async function showArticle(found, at) {
   const request = ++latestPreview;
   try {
-    const page = await invoke("read_article", { target });
+    const page = await invoke("read_article", { source: at.source, target: at.file });
     if (request !== latestPreview) return;
 
     const bar = element("nav");
@@ -75,13 +144,17 @@ async function showArticle(found, target) {
       back.addEventListener("click", () => showArticle(found, history.pop()));
       bar.append(back);
     }
+    const several = files.filter((file) => file.headwords !== null).length > 1;
     for (const choice of found.targets) {
-      const tab = element("button", `${choice.dictionary} ${choice.title}`);
+      const tab = element("button", `${choice.dictionary} ${choice.title}`.trim());
       tab.type = "button";
-      if (choice.file === target) tab.setAttribute("aria-current", "true");
+      if (several) tab.append(element("small", fileName(choice.source)));
+      if (choice.file === at.file && choice.source === at.source) {
+        tab.setAttribute("aria-current", "true");
+      }
       tab.addEventListener("click", () => {
         history = [];
-        showArticle(found, choice.file);
+        showArticle(found, choice);
       });
       bar.append(tab);
     }
@@ -92,14 +165,17 @@ async function showArticle(found, target) {
     frame.setAttribute("sandbox", "allow-same-origin");
     frame.addEventListener("load", () => {
       const inner = frame.contentDocument;
+      sizeArticle(inner);
+      listenForSizeKeys(inner);
       inner.addEventListener("click", (event) => {
         const link = event.target.closest("a[href]");
         if (!link) return;
         event.preventDefault();
         const href = link.getAttribute("href");
         if (/^[\w-]+\.html?(#[\w-]*)?$/i.test(href)) {
-          history.push(target);
-          showArticle(found, href);
+          history.push(at);
+          // Links lead to other articles in the same file.
+          showArticle(found, { source: at.source, file: href });
         } else if (href.startsWith("#")) {
           inner.getElementsByName(href.slice(1))[0]?.scrollIntoView();
         } else {
@@ -120,18 +196,22 @@ async function showArticle(found, target) {
 function showWord(found, button) {
   select(button);
   history = [];
-  if (found.targets.length) showArticle(found, found.targets[0].file);
+  if (found.targets.length) showArticle(found, found.targets[0]);
 }
 
 function renderWords(reply) {
   results.replaceChildren();
   reply.items.forEach((found, index) => {
     const button = listButton(found.word, (b) => showWord(found, b));
-    const names = [...new Set(found.targets.map((t) => t.dictionary))];
+    // A file whose dictionaries have no known names is shown by its own name.
+    const names = [...new Set(found.targets.map((t) => t.dictionary || fileName(t.source)))];
     button.append(element("small", names.join("・")));
     if (index === 0) showWord(found, button);
   });
-  if (!reply.items.length) article.replaceChildren();
+  if (!reply.items.length) {
+    latestPreview += 1;
+    article.replaceChildren();
+  }
   status.textContent = reply.total
     ? `${reply.total.toLocaleString()} 件` : "見つかりません / No matches";
 }
@@ -189,9 +269,14 @@ function drawPreview(target, bytes, choice) {
   }
   const text = decode(bytes, choice);
   if (choice === "auto" && /^\s*(<!doctype|<html|<body)/i.test(text)) {
-    // Empty sandbox: scripts in the file cannot run.
+    // No "allow-scripts": scripts in the file cannot run. Same origin lets
+    // the text size be applied.
     const frame = element("iframe");
-    frame.setAttribute("sandbox", "");
+    frame.setAttribute("sandbox", "allow-same-origin");
+    frame.addEventListener("load", () => {
+      sizeArticle(frame.contentDocument);
+      listenForSizeKeys(frame.contentDocument);
+    });
     frame.srcdoc = text;
     target.replaceChildren(frame);
     return;
@@ -199,13 +284,13 @@ function drawPreview(target, bytes, choice) {
   target.replaceChildren(element("pre", text));
 }
 
-async function showFile(file, button) {
+async function showFile(source, file, button) {
   select(button);
   article.className = "";
   const request = ++latestPreview;
   article.replaceChildren(element("p", "読み込み中 / Loading…"));
   try {
-    const preview = await invoke("read_file", { name: file.name });
+    const preview = await invoke("read_file", { source, name: file.name });
     if (request !== latestPreview) return;
 
     const bytes = new Uint8Array(preview.bytes);
@@ -235,22 +320,22 @@ async function showFile(file, button) {
   }
 }
 
-function renderFiles(listing) {
+function renderFiles(source, listing) {
   results.replaceChildren();
   for (const file of listing.items) {
-    listButton(file.name, (b) => showFile(file, b));
+    listButton(file.name, (b) => showFile(source, file, b));
   }
   const limited = listing.matched > listing.items.length
     ? ` (showing ${listing.items.length}; type to narrow)` : "";
   status.textContent = `${listing.matched} files${limited}`;
 }
 
-async function showReport() {
+async function showReport(source) {
   const request = ++latestPreview;
   article.className = "";
   article.replaceChildren(element("p", "Preparing report…"));
   try {
-    const text = await invoke("report");
+    const text = await invoke("report", { source });
     if (request !== latestPreview) return;
 
     const box = element("textarea");
@@ -274,54 +359,134 @@ async function showReport() {
   }
 }
 
-// ---- Common ------------------------------------------------------------
+// ---- Open files --------------------------------------------------------
 
-async function update() {
-  const request = ++latestRequest;
-  const shown = mode;
-  try {
-    const reply = shown === "files"
-      ? await invoke("list_files", { filter: query.value })
-      : await invoke(shown === "dictionary" ? "lookup" : "search", { query: query.value });
-    // Ignore replies that arrive after a newer search has started.
-    if (request !== latestRequest) return;
-    if (shown === "files") renderFiles(reply);
-    else if (shown === "dictionary") renderWords(reply);
-    else renderEntries(reply);
-  } catch (error) {
-    status.textContent = String(error);
+function showFileSummary(file) {
+  const report = element("button", "Report");
+  report.type = "button";
+  report.addEventListener("click", () => showReport(file.id));
+  const words = file.headwords === null
+    ? "" : `${file.headwords.toLocaleString()} headwords, `;
+  article.replaceChildren(
+    element("h2", file.name),
+    element("p", `${words}${file.files.toLocaleString()} internal files, `
+      + `${file.size.toLocaleString()} bytes`),
+    report,
+  );
+}
+
+function shelfButton(label, isCurrent, onClick) {
+  const button = element("button", label);
+  button.type = "button";
+  if (isCurrent) button.setAttribute("aria-current", "true");
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function drawShelf() {
+  shelf.hidden = files.length === 0;
+  shelf.replaceChildren();
+  if (files.some((file) => file.headwords !== null)) {
+    shelf.append(shelfButton("検索 / Search", view === "dictionary", () => show("dictionary")));
+  }
+  for (const file of files) {
+    const chip = element("span");
+    const close = shelfButton("✕", false, () => closeFile(file.id));
+    close.setAttribute("aria-label", `閉じる / Close ${file.name}`);
+    chip.append(shelfButton(file.name, view === file.id, () => show(file.id)), close);
+    shelf.append(chip);
   }
 }
 
-openButton.addEventListener("click", async () => {
+async function show(next) {
+  typed.set(view, query.value);
+  view = next;
+  latestPreview += 1;
+  history = [];
+  const file = files.find((f) => f.id === view);
+  query.value = typed.get(view) ?? "";
+  query.placeholder = file ? "ファイル名 / Filter file names" : "検索 / Search";
+  article.className = "";
+  article.replaceChildren();
+  drawShelf();
+  if (file) showFileSummary(file);
+  await update();
+}
+
+async function closeFile(source) {
+  try {
+    files = await invoke("close_file", { source });
+  } catch (error) {
+    status.textContent = String(error);
+    return;
+  }
+  typed.delete(source);
+  const searchable = files.some((file) => file.headwords !== null);
+  let next = view;
+  if (view === source || (view === "dictionary" && !searchable)) {
+    next = searchable ? "dictionary" : files[0]?.id ?? "samples";
+  }
+  await show(next);
+}
+
+async function openFiles() {
   openButton.disabled = true;
+  const before = status.textContent;
   status.textContent = "開いています / Opening…";
   try {
-    const summary = await invoke("open_container");
-    if (summary) {
-      mode = summary.headwords === null ? "files" : "dictionary";
-      latestPreview += 1;
-      history = [];
-      reportButton.hidden = false;
-      query.value = "";
-      query.placeholder = mode === "files" ? "ファイル名 / Filter file names" : "検索 / Search";
-      article.className = "";
-      article.replaceChildren(
-        element("p", `Opened: ${summary.size} bytes, ${summary.files} internal files.`),
-      );
-      await update();
+    const reply = await invoke("open_files");
+    if (!reply) {
+      status.textContent = before;
+      return;
+    }
+    files = reply.open;
+    const chosen = files.filter((file) => reply.chosen.includes(file.id));
+    if (chosen.length) {
+      // Search if a dictionary was chosen; otherwise look inside the file.
+      await show(chosen.some((f) => f.headwords !== null) ? "dictionary" : chosen[0].id);
       query.focus();
     } else {
-      status.textContent = "";
+      status.textContent = before;
+    }
+    if (reply.problems.length) {
+      latestPreview += 1;
+      article.className = "";
+      article.replaceChildren(...reply.problems.map((text) => element("p", text)));
+      status.textContent = "開けないファイルがありました / Could not open every file.";
     }
   } catch (error) {
+    article.className = "";
     article.replaceChildren(element("p", String(error)));
     status.textContent = "Could not open the file.";
   } finally {
     openButton.disabled = false;
   }
-});
+}
 
-reportButton.addEventListener("click", showReport);
+// ---- Common ------------------------------------------------------------
+
+async function update() {
+  const request = ++latestRequest;
+  const shown = view;
+  try {
+    let reply;
+    if (shown === "samples") reply = await invoke("search", { query: query.value });
+    else if (shown === "dictionary") reply = await invoke("lookup", { query: query.value });
+    else reply = await invoke("list_files", { source: shown, filter: query.value });
+    // Ignore replies that arrive after a newer search has started.
+    if (request !== latestRequest) return;
+    if (shown === "samples") renderEntries(reply);
+    else if (shown === "dictionary") renderWords(reply);
+    else renderFiles(shown, reply);
+  } catch (error) {
+    if (request === latestRequest) status.textContent = String(error);
+  }
+}
+
+openButton.addEventListener("click", openFiles);
+smallerButton.addEventListener("click", () => setSize(size - 1));
+largerButton.addEventListener("click", () => setSize(size + 1));
+listenForSizeKeys(window);
 query.addEventListener("input", update);
+applySize();
 update();
