@@ -312,31 +312,59 @@ impl Index {
         }
     }
 
+    /// The names of the dictionaries that headwords lead to, each given once.
+    pub fn dictionaries(&self) -> Vec<&'static str> {
+        let mut found = Vec::new();
+        for id in self.headwords.iter().flat_map(|headword| &headword.ids) {
+            let name = self.dictionary_name(*id);
+            if !found.contains(&name) {
+                found.push(name);
+            }
+        }
+        found
+    }
+
     /// Positions of matching headwords: exact matches, then prefixes, then
     /// substrings, each group in dictionary order. Returns the first `limit`
     /// and the total number of matches.
     pub fn search(&self, query: &str, limit: usize) -> (Vec<usize>, usize) {
-        let (groups, total) = self.matches(query, limit);
+        let (groups, total) = self.matches(query, limit, &|_| true);
         let found = groups.into_iter().flatten().take(limit).collect();
         (found, total)
     }
 
     /// Up to `limit` positions for each kind of match, and the number of
-    /// headwords that match in any way.
-    fn matches(&self, query: &str, limit: usize) -> ([Vec<usize>; 3], usize) {
+    /// headwords that match in any way. Only headwords leading to an article
+    /// that is `wanted` count.
+    fn matches(
+        &self,
+        query: &str,
+        limit: usize,
+        wanted: &dyn Fn(u32) -> bool,
+    ) -> ([Vec<usize>; 3], usize) {
         let blank = query.trim().is_empty();
         let query = (self.folding)(query);
         let mut groups: [Vec<usize>; 3] = Default::default();
         if query.is_empty() {
             // Punctuation that folds away entirely matches nothing.
-            let all = if blank { self.headwords.len() } else { 0 };
-            groups[0] = (0..all.min(limit)).collect();
-            return (groups, all);
+            if !blank {
+                return (groups, 0);
+            }
+            let mut total = 0;
+            for (position, headword) in self.headwords.iter().enumerate() {
+                if headword.ids.iter().any(|&id| wanted(id)) {
+                    total += 1;
+                    if groups[0].len() < limit {
+                        groups[0].push(position);
+                    }
+                }
+            }
+            return (groups, total);
         }
         let mut total = 0;
         for (position, headword) in self.headwords.iter().enumerate() {
             let best = headword.keys.iter().filter_map(|k| rank(k, &query)).min();
-            if let Some(best) = best {
+            if let Some(best) = best.filter(|_| headword.ids.iter().any(|&id| wanted(id))) {
                 total += 1;
                 let group = &mut groups[usize::from(best)];
                 if group.len() < limit {
@@ -363,11 +391,24 @@ pub struct Row<'a> {
 /// each in its own order. Returns at most `limit` rows and the total number of
 /// matching headwords.
 pub fn search_all<'a>(indexes: &[&'a Index], query: &str, limit: usize) -> (Vec<Row<'a>>, usize) {
+    search_wanted(indexes, query, limit, &|_, _| true)
+}
+
+/// As [`search_all`], leaving out the articles that are not `wanted`, which is
+/// asked with the position of the index and the article number. A headword with
+/// nothing wanted is left out altogether.
+pub fn search_wanted<'a>(
+    indexes: &[&'a Index],
+    query: &str,
+    limit: usize,
+    wanted: &dyn Fn(usize, u32) -> bool,
+) -> (Vec<Row<'a>>, usize) {
     let mut total = 0;
     let found: Vec<[Vec<usize>; 3]> = indexes
         .iter()
-        .map(|index| {
-            let (groups, count) = index.matches(query, limit);
+        .enumerate()
+        .map(|(which, index)| {
+            let (groups, count) = index.matches(query, limit, &|id| wanted(which, id));
             total += count;
             groups
         })
@@ -379,6 +420,9 @@ pub fn search_all<'a>(indexes: &[&'a Index], query: &str, limit: usize) -> (Vec<
     // same articles; show it once.
     let mut seen = HashSet::new();
     let mut add = |rows: &mut Vec<Row<'a>>, which: usize, headword: &'a Headword| {
+        if !headword.ids.iter().any(|&id| wanted(which, id)) {
+            return;
+        }
         let word = headword.word.as_str();
         let row = row_of.get(word).copied();
         if row.is_none() && rows.len() >= limit {
@@ -397,9 +441,8 @@ pub fn search_all<'a>(indexes: &[&'a Index], query: &str, limit: usize) -> (Vec<
             });
             rows.len() - 1
         });
-        rows[row]
-            .targets
-            .extend(headword.ids.iter().map(|&id| (which, id)));
+        let kept = headword.ids.iter().filter(|&&id| wanted(which, id));
+        rows[row].targets.extend(kept.map(|&id| (which, id)));
     };
 
     for rank in 0..3 {
@@ -565,6 +608,27 @@ pub(crate) mod tests {
         assert_eq!(words, ["cat", "category", "bobcat"]);
         assert_eq!(rows[0].targets, [(0, 1), (1, 8), (1, 9)]);
         assert_eq!(rows[2].targets, [(1, 7)]);
+    }
+
+    #[test]
+    fn leaves_out_what_is_not_wanted() {
+        let first = index(&[("cat", &[1]), ("category", &[2])]);
+        let second = index(&[("cat", &[8, 9]), ("catnap", &[10])]);
+        let wanted = |which: usize, id: u32| which == 1 && id != 9;
+        let (rows, total) = search_wanted(&[&first, &second], "cat", 10, &wanted);
+        assert_eq!(total, 2);
+        let words: Vec<_> = rows.iter().map(|r| r.word).collect();
+        assert_eq!(words, ["cat", "catnap"]);
+        assert_eq!(rows[0].targets, [(1, 8)]);
+        let (rows, total) = search_wanted(&[&first, &second], "", 10, &wanted);
+        assert_eq!((rows.len(), total), (2, 2));
+    }
+
+    #[test]
+    fn names_each_dictionary_once() {
+        let mut both = index(&[("a", &[11_000_001, 13_000_001]), ("b", &[11_000_002])]);
+        both.naming = Naming::Bookshelf;
+        assert_eq!(both.dictionaries(), ["英和", "国語"]);
     }
 
     #[test]

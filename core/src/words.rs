@@ -409,6 +409,17 @@ fn english_stretches(text: &[char], at: usize) -> Vec<Stretch> {
 /// The words of the dictionaries that cover the character at `at` (counted in
 /// characters), the longest first.
 pub fn word_at<'a>(indexes: &[&'a Index], text: &str, at: usize) -> Vec<Found<'a>> {
+    word_at_wanted(indexes, text, at, &|_, _| true)
+}
+
+/// As [`word_at`], leaving out the articles that are not `wanted`, which is
+/// asked with the position of the index and the article number.
+pub fn word_at_wanted<'a>(
+    indexes: &[&'a Index],
+    text: &str,
+    at: usize,
+    wanted_article: &dyn Fn(usize, u32) -> bool,
+) -> Vec<Found<'a>> {
     let text: Vec<char> = text.chars().collect();
     let Some(&chosen) = text.get(at) else {
         return Vec::new();
@@ -443,6 +454,9 @@ pub fn word_at<'a>(indexes: &[&'a Index], text: &str, at: usize) -> Vec<Found<'a
                 let Some(places) = wanted.get(key) else {
                     continue;
                 };
+                if !headword.ids.iter().any(|&id| wanted_article(which, id)) {
+                    continue;
+                }
                 for &(number, depth) in places {
                     let hit = hits.entry(number).or_insert((depth, Vec::new()));
                     hit.0 = hit.0.min(depth);
@@ -477,7 +491,11 @@ pub fn word_at<'a>(indexes: &[&'a Index], text: &str, at: usize) -> Vec<Found<'a
         let mut rows: Vec<Row<'a>> = Vec::new();
         for (which, position) in places {
             let headword = &indexes[which].headwords[position];
-            let targets = headword.ids.iter().map(|&id| (which, id));
+            let targets = headword
+                .ids
+                .iter()
+                .filter(|&&id| wanted_article(which, id))
+                .map(|&id| (which, id));
             match rows.iter_mut().find(|row| row.word == headword.word) {
                 Some(row) => {
                     for target in targets {
@@ -591,6 +609,7 @@ mod tests {
         // Punctuation and places outside the text find nothing.
         assert!(word_at(&both, "心。", 1).is_empty());
         assert!(word_at(&both, "心", 5).is_empty());
+        assert!(word_at_wanted(&both, "それは女心を読んだ。", 4, &|_, _| false).is_empty());
     }
 
     #[test]

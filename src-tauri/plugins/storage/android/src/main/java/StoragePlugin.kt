@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.view.WindowCompat
 import app.tauri.annotation.Command
@@ -16,6 +18,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import kotlin.system.exitProcess
 
 @InvokeArg
 class AppearanceArgs {
@@ -56,6 +59,23 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
       bars.isAppearanceLightNavigationBars = !args.dark
     }
     invoke.resolve(JSObject())
+  }
+
+  /** Leaves the app: out of sight at once, and ended a few seconds later. */
+  @Command
+  fun quit(invoke: Invoke) {
+    invoke.resolve(JSObject())
+    activity.runOnUiThread {
+      activity.moveTaskToBack(true)
+      // The page's saved settings need a moment to reach storage.
+      Handler(Looper.getMainLooper()).postDelayed({
+        // Not if the user has come back in the meantime.
+        if (!activity.hasWindowFocus()) {
+          activity.finishAndRemoveTask()
+          exitProcess(0)
+        }
+      }, 6000)
+    }
   }
 
   /** Shows the phone's own screen for allowing access. */

@@ -138,20 +138,42 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 #results { flex: 1; overflow: auto; }
 
-#results button {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* One result: the headword, and under it a badge for each dictionary. */
+.result {
+  padding: 0 0 7px;
+  border-bottom: 2px solid var(--line);
+  cursor: pointer;
+}
+
+.result[aria-current] { background: var(--selected); }
+
+.result .headline {
   width: 100%;
-  padding: 7px 12px 8px;
+  min-height: 44px;
+  padding: 6px 12px 3px;
   text-align: left;
   background: none;
   border: 0;
-  border-bottom: 2px solid var(--line);
   border-radius: 0;
 }
 
-#results button[aria-current] { background: var(--selected); }
+.chips { display: flex; align-items: flex-start; gap: 6px; padding: 0 12px; }
+
+.chips .badges {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chips .badges::-webkit-scrollbar { display: none; }
+
+.chips .badge { flex: none; min-width: 0; min-height: 2.25rem; padding: 0 8px; }
+
+.result.spread .badges, body.wide .chips .badges { flex-wrap: wrap; overflow-x: visible; }
+
+.chips .more { flex: none; min-height: 2.25rem; padding: 0; line-height: 1; }
 
 .headline { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
 
@@ -184,8 +206,16 @@ ul { margin: 0; padding: 0; list-style: none; }
 .brown { --tint: #6d4c41; --ink: #ffffff; }
 .pink { --tint: #ad1457; --ink: #ffffff; }
 .grey { --tint: #5f6368; --ink: #ffffff; }
+.orange { --tint: #ff8a00; --ink: #000000; }
+.sky { --tint: #55c8f5; --ink: #000000; }
+.lime { --tint: #a4d233; --ink: #000000; }
+.indigo { --tint: #2e2a85; --ink: #ffffff; }
+.wine { --tint: #7a0c2e; --ink: #ffffff; }
 
 .badge { background: var(--tint); color: var(--ink); }
+
+/* The edition, a little smaller than the name. */
+.badge small, #tabs button small { font-size: 0.8125em; font-weight: 700; }
 
 :root[data-theme="dark"] .badge.black { border-color: #9a9a9a; }
 
@@ -211,12 +241,14 @@ ul { margin: 0; padding: 0; list-style: none; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 52px;
+  align-self: flex-end;
+  min-height: 48px;
   max-width: 12em;
   padding: 3px 10px;
-  background: var(--bg);
-  border: 2px solid var(--tint);
-  border-bottom: 0;
+  /* A tab that is not chosen shows its colour dimmed. */
+  background: var(--button);
+  background: color-mix(in srgb, var(--tint) 42%, var(--bg));
+  border: 0;
   border-radius: 8px 8px 0 0;
   white-space: nowrap;
 }
@@ -225,9 +257,16 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 #tabs button b { font-size: 1rem; line-height: 1.35; }
 
-#tabs button.black, #tabs button.black + .none { border-color: var(--edge); }
+#tabs button[aria-current] { min-height: 58px; background: var(--tint); color: var(--ink); }
 
-#tabs button[aria-current] { background: var(--tint); color: var(--ink); }
+/* Black dimmed on a dark screen would not be seen. */
+:root[data-theme="dark"] #tabs button.black:not([aria-current]),
+:root[data-theme="dark"] #popup .row button.black:not([aria-current]) { background: #3d3d3d; }
+
+:root[data-theme="dark"] #tabs button.black[aria-current] {
+  background: #000000;
+  box-shadow: inset 0 0 0 2px #d0d0d0;
+}
 
 /* The chosen dictionary's colour runs under the tabs. */
 #page {
@@ -241,6 +280,14 @@ ul { margin: 0; padding: 0; list-style: none; }
 #page > p { padding: 0 16px; }
 
 #page iframe, #file-body iframe { flex: 1; width: 100%; border: 0; background: white; }
+
+#page iframe.from-right { animation: from-right 0.16s ease-out; }
+#page iframe.from-left { animation: from-left 0.16s ease-out; }
+
+@keyframes from-right { from { transform: translateX(18%); opacity: 0.3; } }
+@keyframes from-left { from { transform: translateX(-18%); opacity: 0.3; } }
+
+#page { overflow: hidden; }
 
 /* Articles are black on white; this turns them over, keeping their hues. */
 :root[data-theme="dark"] #page iframe,
@@ -259,12 +306,14 @@ footer button { min-width: 64px; }
 
 /* ---- The pop-up for a tapped word --------------------------------------- */
 
+/* One height whatever it holds, so that nothing moves under the finger. */
 #popup {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: 75%;
+  height: min(68%, 34rem);
+  overflow: hidden auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -275,27 +324,48 @@ footer button { min-width: 64px; }
   box-shadow: 0 -4px 18px rgb(0 0 0 / 35%);
 }
 
-#popup .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+#popup .top {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
 
 #popup .row { display: flex; flex: none; gap: 6px; overflow-x: auto; }
 
 #popup .row button { flex: none; white-space: nowrap; }
 
-#popup .row button.badge { border: 3px solid var(--tint); min-height: 44px; background: var(--bg); color: var(--fg); }
+#popup .row button.badge {
+  min-height: 44px;
+  border: 3px solid transparent;
+  background: var(--button);
+  background: color-mix(in srgb, var(--tint) 42%, var(--bg));
+  color: var(--fg);
+}
 
-#popup .row button.badge[aria-current] { background: var(--tint); color: var(--ink); }
+#popup .row button.badge[aria-current] {
+  border-color: var(--fg);
+  background: var(--tint);
+  color: var(--ink);
+}
 
 #popup .row button.choice[aria-current] { background: var(--selected); font-weight: 700; }
 
 #popup .meaning {
-  min-height: 3em;
+  flex: 1 0 3em;
+  height: 3em;
   overflow: auto;
+  touch-action: pan-y;
   white-space: pre-line;
   line-height: 1.6;
   font-size: calc(1rem * var(--scale) / min(var(--scale), 1.5));
 }
 
-#popup .actions { display: flex; gap: 8px; }
+/* The last meaning stays, faded, until the next one is here. */
+#popup .meaning.waiting { opacity: 0.45; }
+
+#popup .actions { display: flex; flex: none; gap: 8px; }
 
 #popup .actions button { flex: 1; }
 
@@ -375,6 +445,79 @@ footer button { min-width: 64px; }
 
 #file-body > button, #file-body select { align-self: flex-start; margin-top: 8px; }
 
+/* ---- The menu ------------------------------------------------------------ */
+
+#menu-cover { position: fixed; inset: 0; z-index: 10; background: rgb(0 0 0 / 25%); }
+
+#menu-list {
+  position: fixed;
+  z-index: 11;
+  top: calc(env(safe-area-inset-top) + 8px);
+  right: calc(env(safe-area-inset-right) + 8px);
+  display: flex;
+  flex-direction: column;
+  min-width: 14em;
+  max-width: calc(100% - 16px);
+  background: var(--bg);
+  border: 2px solid var(--edge);
+  border-radius: 10px;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 35%);
+}
+
+#menu-list button {
+  min-height: 54px;
+  padding: 8px 18px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+#menu-list button + button { border-top: 1px solid var(--line); }
+
+/* ---- The dictionaries: order, names and colours -------------------------- */
+
+#dictionary-list ul { margin-bottom: 8px; }
+
+#dictionary-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+
+#dictionary-list .controls { display: flex; align-items: center; gap: 6px; }
+
+#dictionary-list .controls label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+}
+
+#dictionary-list input[type="checkbox"] { flex: none; width: 26px; height: 26px; min-height: 0; }
+
+#dictionary-list .badge { overflow: hidden; text-overflow: ellipsis; display: block; line-height: 1.875rem; }
+
+#dictionary-list .controls button { flex: none; padding: 0 8px; }
+
+#dictionary-list .full { color: var(--soft); font-size: 0.875rem; overflow-wrap: anywhere; }
+
+#dictionary-list li.off .badge, #dictionary-list li.off .full { opacity: 0.4; }
+
+#dictionary-list .editor { margin-top: 6px; }
+
+#dictionary-list .editor input { width: 100%; margin-bottom: 6px; }
+
+#dictionary-list .swatch { width: 44px; border: 3px solid transparent; background: var(--tint); color: var(--ink); }
+
+#dictionary-list .swatch[aria-pressed="true"] { border-color: var(--fg); background: var(--tint); color: var(--ink); }
+
+:root[data-theme="dark"] #dictionary-list .swatch.black { box-shadow: inset 0 0 0 1px #9a9a9a; }
+
+/* ---- Files that did not open --------------------------------------------- */
+
+#notice ul { margin: 4px 0 8px; font-size: 0.875rem; color: var(--soft); overflow-wrap: anywhere; }
+
+#problems button { display: block; margin-top: 4px; }
+
 /* Characters that only exist as pictures. */
 img.glyph { height: 1.15em; vertical-align: -0.2em; }
 
@@ -399,6 +542,6 @@ body.wide #entry-back.follows { display: block; }
 
 body.wide #tabs button { flex: 0 0 auto; max-width: 22em; }
 
-body.wide .badge { font-size: 0.875rem; min-height: 1.5rem; }
+body.wide .badge { font-size: 0.875rem; min-height: 1.75rem; }
 
 body.wide #popup { left: auto; width: min(100%, 34em); border-left: 4px solid var(--accent); }

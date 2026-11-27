@@ -22,10 +22,13 @@ also clears the app's settings, history and file access.
 
 ## Dictionaries
 
-Open **≡** (settings) and choose a **dictionary folder**. Every `.its` file,
-zipped converted dictionary and extracted converted dictionary in it, or in a
-folder directly inside it, opens each time the app starts. Single files can be
-opened as well, and are remembered too.
+Choose **≡ → 設定 / Settings** and then a **dictionary folder**. Every `.its`
+file, zipped converted dictionary and extracted converted dictionary in it, or
+in a folder directly inside it, opens each time the app starts. Other zip files
+there are ignored. Single files can be opened as well, and are remembered too.
+
+**≡ → 辞書の順番と表示 / Dictionaries** switches dictionaries on and off, changes
+their order, and changes the name, edition and colour on each one's badge.
 
 On Android, reading a folder needs the **All files access** permission; the app
 asks for it and has its own folder chooser, so any folder can be used,
@@ -34,23 +37,28 @@ opened with the system's file chooser, but only until the app closes.
 
 ## Using it
 
-- **Searching:** type a word. Each result has a coloured label for every
-  dictionary that has it. With nothing typed, the list shows the words looked at
-  before.
-- **Reading:** tap a result for the full article, with one tab for each
-  dictionary. On a wide window (computer only) the list stays beside it and names
-  are given in full.
+- **Searching:** type a word. Each result has a coloured badge for every
+  dictionary that has it, with the edition where the dictionary states one. On a
+  narrow screen the badges are one row that can be swiped; **▾** shows them all.
+  With nothing typed, the list shows the words looked at before.
+- **Reading:** tap a result for the full article, or a badge to start with that
+  dictionary. There is one tab for each dictionary; tap one, or swipe the
+  article sideways. Japanese words show 和英 first and then 国語, English words
+  英和 first. On a wide window (computer only) the list stays beside the article
+  and names are given in full.
 - **Looking up a word in an article:** tap it. A pop-up shows the start of its
   entry, in the other language where there is one, with buttons to open the
   article or search for the word.
 - **Coming back:** the app returns to the screen, search and place where it was
   left, also after Android has closed it to free memory.
-- **Colours** are light, dark or those of the device. **A−** and **A＋** change
-  the text size, as do Ctrl with `-` / `+` / `0` and Ctrl with the mouse wheel.
+- **Settings:** the interface is in Japanese or English. Colours are light, dark
+  or those of the device. **A−** and **A＋** change the text size, as do Ctrl with
+  `-` / `+` / `0` and Ctrl with the mouse wheel.
+- **Leaving:** **≡ → 終了 / Quit**.
 
 In settings, **中を見る / Look inside** shows the files inside a container (also
-others, such as `.chm` help files), with a **Report** button that produces a text
-summary of its structure.
+others, such as `.chm` help files), with a **レポート / Report** button that
+produces a text summary of its structure.
 
 ### Converted dictionaries
 

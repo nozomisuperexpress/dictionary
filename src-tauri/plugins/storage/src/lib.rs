@@ -54,6 +54,21 @@ impl<R: Runtime> Storage<R> {
             .map_err(|error| error.to_string())
     }
 
+    /// Closes the app. It is kept here with the other things only Android's
+    /// own code can do.
+    #[cfg(target_os = "android")]
+    pub fn quit(&self) -> Result<(), String> {
+        self.handle
+            .run_mobile_plugin::<serde::de::IgnoredAny>("quit", ())
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn quit(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     #[cfg(not(target_os = "android"))]
     pub fn appearance(&self, _dark: bool) -> Result<(), String> {
         Ok(())

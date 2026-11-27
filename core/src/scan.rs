@@ -1,6 +1,10 @@
 //! Finding the dictionary files in a folder.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
+
+use crate::zip::{Zip, TOO_LARGE};
 
 /// Most files that will be offered from one folder.
 const LIMIT: usize = 100;
@@ -14,6 +18,31 @@ pub fn may_be_dictionary(name: &str) -> bool {
                 .iter()
                 .any(|e| extension.eq_ignore_ascii_case(e))
     })
+}
+
+/// Whether a file with such a name is worth offering. Folders hold all sorts of
+/// zip files, of which only those with a converted dictionary inside count. A
+/// damaged one is offered all the same, so that opening it says what is wrong.
+fn may_hold_dictionary(path: &Path) -> bool {
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    {
+        return true;
+    }
+    let Ok(file) = File::open(path) else {
+        return true;
+    };
+    match Zip::open(BufReader::new(file)) {
+        Ok(zip) => {
+            let found = zip
+                .names()
+                .any(|name| name == "data/titles.js" || name.ends_with("/data/titles.js"));
+            found
+        }
+        // No converted dictionary is ever that large.
+        Err(error) => error.0 != TOO_LARGE,
+    }
 }
 
 /// The `index.html` of a converted dictionary in this folder, if it is one.
@@ -35,6 +64,7 @@ fn look(folder: &Path, found: &mut Vec<PathBuf>, below: &mut Vec<PathBuf>) -> st
         } else if path
             .file_name()
             .is_some_and(|name| may_be_dictionary(&name.to_string_lossy()))
+            && may_hold_dictionary(&path)
         {
             found.push(path);
         }
@@ -73,7 +103,7 @@ pub fn browse(folder: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
         }
         if path.is_dir() {
             folders.push(path);
-        } else if may_be_dictionary(&name) {
+        } else if may_be_dictionary(&name) && may_hold_dictionary(&path) {
             files.push(path);
         }
     }
@@ -95,6 +125,29 @@ mod tests {
         for name in ["bs02j.chm", "notes.txt", ".zip", "its", "a.its.bak"] {
             assert!(!may_be_dictionary(name), "{name}");
         }
+    }
+
+    #[test]
+    fn leaves_out_other_zip_files() {
+        use crate::zip::tests::archive;
+        let top = std::env::temp_dir().join(format!("dict-zips-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        let write = |name: &str, data: &[u8]| std::fs::write(top.join(name), data).unwrap();
+        write("app.zip", &archive(&[("Dictionary.exe", b"x")]));
+        write("near.zip", &archive(&[("data/titles.json", b"x")]));
+        write("flat.zip", &archive(&[("data/titles.js", b"x")]));
+        write("inside.ZIP", &archive(&[("A/data/titles.js", b"x")]));
+        write("cut.zip", &archive(&[("A/data/titles.js", b"x")])[..20]);
+        let names = |list: Vec<PathBuf>| -> Vec<String> {
+            list.iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        let expected = ["cut.zip", "flat.zip", "inside.ZIP"];
+        assert_eq!(names(dictionaries_in(&top).unwrap()), expected);
+        assert_eq!(names(browse(&top).unwrap().1), expected);
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     #[test]

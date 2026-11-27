@@ -7,6 +7,8 @@ const notice = byId("notice");
 const tabs = byId("tabs");
 const pageBox = byId("page");
 const popup = byId("popup");
+const menuList = byId("menu-list");
+const menuCover = byId("menu-cover");
 const fileList = byId("file-list");
 const fileBody = byId("file-body");
 const fileFilter = byId("file-filter");
@@ -26,6 +28,8 @@ let access = { android: false, granted: true, roots: [] };
 let opening = false;
 // What went wrong with files in the folder or remembered from before.
 let problems = [];
+// Whether the user has put the notice about them away.
+let noticeRead = false;
 // Files opened because they are in the dictionary folder.
 const fromFolder = new Set();
 
@@ -47,7 +51,17 @@ function store(name, value) {
   }
 }
 
-const settings = { folder: null, files: [], theme: "auto", ...load("settings", {}) };
+const settings = {
+  folder: null,
+  files: [],
+  theme: "auto",
+  // "ja" or "en"; the phone's or computer's own language until one is chosen.
+  language: /^ja/i.test(navigator.language) ? "ja" : "en",
+  // The dictionaries in the order chosen, and what was changed about each.
+  order: [],
+  marks: {},
+  ...load("settings", {}),
+};
 let past = load("history", []);
 
 // The screens opened on top of one another; the last is the one in front. The
@@ -70,6 +84,42 @@ function save() {
   saveTimer = setTimeout(saveNow, 150);
 }
 
+// ---- Language ------------------------------------------------------------
+
+// What the interface says for `key`, in the chosen language.
+function t(key, ...values) {
+  const said = TEXT[key][settings.language === "en" ? 1 : 0];
+  return typeof said === "function" ? said(...values) : said;
+}
+
+// An error from the app, in the chosen language where it is a known one.
+function explain(error) {
+  const said = String(error);
+  if (settings.language === "en") return said;
+  for (const [english, japanese] of PROBLEMS_IN_JAPANESE) {
+    if (said.startsWith(english)) return japanese + said.slice(english.length);
+  }
+  return said;
+}
+
+// Writes the fixed parts of the page. The page itself stays marked as Japanese,
+// so that kanji are drawn the Japanese way in either language.
+function applyLanguage() {
+  document.title = t("appTitle");
+  for (const node of document.querySelectorAll("[data-t]")) node.textContent = t(node.dataset.t);
+  for (const node of document.querySelectorAll("[data-t-label]")) {
+    node.setAttribute("aria-label", t(node.dataset.tLabel));
+    if (node.tagName === "BUTTON") node.title = t(node.dataset.tLabel);
+  }
+  for (const node of document.querySelectorAll("[data-t-hint]")) {
+    node.placeholder = t(node.dataset.tHint);
+    node.setAttribute("aria-label", t(node.dataset.tHint));
+  }
+  for (const choice of byId("languages").children) {
+    choice.setAttribute("aria-pressed", choice.dataset.languageChoice === settings.language);
+  }
+}
+
 // ---- Text size ---------------------------------------------------------
 
 const SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.4, 3];
@@ -82,7 +132,18 @@ let size = (() => {
 
 // Articles set their own font sizes, so the whole page is enlarged.
 function sizeArticle(page) {
-  if (page?.documentElement) page.documentElement.style.zoom = SIZES[size];
+  if (!page?.documentElement) return;
+  page.documentElement.style.zoom = SIZES[size];
+  fitTouch(page);
+}
+
+// A finger moving sideways over an article turns to the next dictionary, unless
+// the article itself is wider than the screen and has to be moved about.
+function fitTouch(page) {
+  const root = page.documentElement;
+  const view = page.scrollingElement;
+  if (!view) return;
+  root.style.touchAction = view.scrollWidth <= view.clientWidth + 1 ? "pan-y pinch-zoom" : "";
 }
 
 function applySize() {
@@ -91,12 +152,13 @@ function applySize() {
   for (const id of ["smaller", "settings-smaller"]) byId(id).disabled = size === 0;
   for (const id of ["larger", "settings-larger"]) byId(id).disabled = size === SIZES.length - 1;
   byId("size-now").textContent = `${Math.round(SIZES[size] * 100)}%`;
+  requestAnimationFrame(fitBadges);
 }
 
 function setSize(next) {
   size = Math.max(0, Math.min(SIZES.length - 1, next));
   applySize();
-  status.textContent = `文字の大きさ / Text size ${Math.round(SIZES[size] * 100)}%`;
+  status.textContent = t("textSizeNow", Math.round(SIZES[size] * 100));
   store("textSize", SIZES[size]);
 }
 
@@ -106,7 +168,7 @@ function listenForKeys(page) {
   page.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (!popup.hidden) dismissPopup();
+      if (!popup.hidden || !menuList.hidden) dismissOverlay();
       else goBack();
       return;
     }
@@ -167,40 +229,60 @@ async function applyLettering(page, id) {
     page.head.append(style);
     await page.fonts.ready;
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = explain(error);
   }
 }
 
 // ---- Which dictionary is which -----------------------------------------
 
-// What the badges say for dictionaries the app knows, in the order shown:
-// the colour, the badge, the name on a tab, and the name in full.
+// What the badges say for dictionaries the app knows, in the order first
+// given: the colour, the badge, the name on a tab, the name in full, and the
+// edition where the dictionary states one.
 const KNOWN = {
   "genius-meikyo": [
     ["国語", "red", "明鏡 国語", "明鏡", "大修館 明鏡国語辞典"],
-    ["和英", "blue", "G 和英", "ジーニアス", "大修館 ジーニアス和英 第2版"],
-    ["英和", "blue", "G 英和", "ジーニアス", "大修館 ジーニアス英和 第3版"],
+    ["和英", "blue", "ジーニアス和英", "ジーニアス", "大修館 ジーニアス和英 第2版", "2版"],
+    ["英和", "blue", "ジーニアス英和", "ジーニアス", "大修館 ジーニアス英和 第3版", "3版"],
     ["付録", "blue", "付録", "大修館", "大修館 付録"],
   ],
   "bookshelf-basic-3": [
-    ["国語", "green", "新明解 国語", "新明解", "三省堂 新明解国語辞典 第5版"],
-    ["和英", "yellow", "研究社 和英", "研究社", "研究社 新和英中辞典 第4版"],
-    ["英和", "yellow", "研究社 英和", "研究社", "研究社 新英和中辞典 第6版"],
-    ["用例", "black", "BS 用例", "BS", "Bookshelf 用例"],
+    ["国語", "green", "新明解 国語", "新明解", "三省堂 新明解国語辞典 第5版", "5版"],
+    ["和英", "yellow", "研究社 和英", "研究社", "研究社 新和英中辞典 第4版", "4版"],
+    ["英和", "yellow", "研究社 英和", "研究社", "研究社 新英和中辞典 第6版", "6版"],
+    ["用例", "black", "用例", "ブックシェルフ", "ブックシェルフ 用例"],
   ],
 };
 const EDITIONS = Object.keys(KNOWN);
 // For dictionaries not listed above, one colour to each file.
-const SPARE = ["purple", "teal", "brown", "pink"];
+const SPARE = ["purple", "teal", "orange", "brown", "sky", "pink", "lime", "indigo", "wine"];
+const COLOURS = [
+  "red", "wine", "pink", "orange", "yellow", "lime", "green", "teal",
+  "sky", "blue", "indigo", "purple", "brown", "grey", "black",
+];
+
+// The order of the kinds of dictionary, for a Japanese word and for another.
+const KIND_ORDER = {
+  japanese: ["和英", "国語", "英和", "用例"],
+  other: ["英和", "和英", "国語", "用例"],
+};
 
 const fileAt = (source) => files.find((file) => file.source === source);
 
-function about(target) {
+// What a dictionary is known by from one run to the next, wherever its file is.
+const keyOf = (target) => `${target.edition ?? target.label}\n${target.dictionary}`;
+// One open dictionary: a kind within a file.
+const groupOf = (target) => `${target.source}\n${target.dictionary}`;
+const sameArticle = (a, b) => Boolean(a && b)
+  && groupOf(a) === groupOf(b) && a.file === b.file;
+
+// A dictionary's looks as they are before the user changes anything.
+function usualLooks(target) {
   const { source, dictionary, edition } = target;
   const known = KNOWN[edition]?.findIndex((row) => row[0] === dictionary) ?? -1;
   if (known >= 0) {
-    const [kind, colour, short, name, full] = KNOWN[edition][known];
-    return { colour, short, name, kind, full, rank: EDITIONS.indexOf(edition) * 10 + known };
+    const [kind, colour, short, name, full, version = ""] = KNOWN[edition][known];
+    const rank = EDITIONS.indexOf(edition) * 10 + known;
+    return { colour, short, name, kind, full, version, rank };
   }
   const others = files.filter((file) => file.headwords !== null && !KNOWN[file.edition]);
   const at = others.findIndex((file) => file.source === source);
@@ -212,8 +294,68 @@ function about(target) {
     name,
     kind: dictionary || "辞書",
     full: `${target.label ?? ""} ${dictionary}`.trim(),
+    version: "",
     rank: 100 + Math.max(at, 0),
   };
+}
+
+function about(target) {
+  const looks = usualLooks(target);
+  const mark = settings.marks[keyOf(target)] ?? {};
+  if (mark.colour) looks.colour = mark.colour;
+  if (mark.version) looks.version = mark.version;
+  // A name of the user's own is used wherever there is a name.
+  if (mark.label) {
+    looks.short = mark.label;
+    looks.name = mark.label;
+    looks.wide = mark.label;
+  }
+  looks.wide ??= looks.full;
+  // A name in full may say the edition already.
+  looks.wideVersion = looks.wide.includes("版") ? "" : looks.version;
+  return looks;
+}
+
+// A dictionary's name with its edition in smaller letters, as on a badge.
+function named(name, version) {
+  const node = element("span", name);
+  if (version) node.append(" ", element("small", version));
+  return node;
+}
+
+function badgeText(node, name, version) {
+  node.replaceChildren(named(name, version));
+  return node;
+}
+
+const isHidden = (target) => settings.marks[keyOf(target)]?.hidden === true;
+
+// Where a dictionary comes among those of its kind.
+function placeOf(target) {
+  const chosen = settings.order.indexOf(keyOf(target));
+  return chosen >= 0 ? chosen : 1000 + usualLooks(target).rank;
+}
+
+// Articles in the order their dictionaries are shown for a word.
+function arrange(targets, word) {
+  const kinds = hasJapanese(word) ? KIND_ORDER.japanese : KIND_ORDER.other;
+  const kindOf = (target) => {
+    const at = kinds.indexOf(target.dictionary);
+    if (at >= 0) return at;
+    // Appendices come last of all.
+    return target.dictionary === "付録" ? kinds.length + 1 : kinds.length;
+  };
+  return [...targets].sort((a, b) => kindOf(a) - kindOf(b) || placeOf(a) - placeOf(b));
+}
+
+// The articles of the dictionaries that are switched on, in order.
+const wantedTargets = (targets, word) => arrange(targets.filter((x) => !isHidden(x)), word);
+
+// The switched-off dictionaries, as the app wants to be told of them.
+function switchedOff() {
+  return files.flatMap((file) => (file.kinds ?? [])
+    .filter((dictionary) => isHidden({ label: file.name, edition: file.edition, dictionary }))
+    .map((dictionary) => ({ source: file.id, dictionary })));
 }
 
 // A result as the app gives it, made to outlast this run: files are known by
@@ -230,20 +372,23 @@ function keep(found) {
       file: target.file,
     };
   });
-  targets.sort((a, b) => about(a).rank - about(b).rank);
   return { word: found.word, targets, pictures: found.pictures ?? {} };
 }
 
 const hasJapanese = (text) => /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(text);
+const hasKanji = (text) => /[\u3005\u3400-\u9fff\uf900-\ufaff]/.test(text);
 
-// The article shown first: for an English word, an English dictionary.
-function firstTab(entry) {
-  if (hasJapanese(entry.word)) return 0;
-  return Math.max(0, entry.targets.findIndex((t) => t.dictionary === "英和"));
+// The ways of writing a word that stand side by side, as in 塊・固まり. A dot
+// between words in kana, as in アイス・クリーム, only shows where one ends.
+function writings(written) {
+  return written.split(/】[^【】]*【/).flatMap((one) => {
+    const choices = one.split(/[・･]/);
+    return choices.every(hasKanji) ? choices : [one];
+  });
 }
 
 // Dictionaries write the same headword in different ways (読む, よ・む【読む】,
-// ap·ple), which are shown as one.
+// ap·ple, 塊・固まり), which are shown as one.
 function combine(entries) {
   // Marks showing where a word divides do not tell words apart.
   const tidy = (text) => text.split(/[,，、]/)[0]
@@ -254,22 +399,26 @@ function combine(entries) {
   for (const entry of entries) {
     // Cross-references are left as they are.
     const reference = entry.word.includes("→");
-    const [main, reading] = reference ? [entry.word, ""] : parts(entry.word).map(tidy);
-    const same = !reference && combined.find((other) => other.main === main
+    const [main, said] = reference ? [entry.word, ""] : parts(entry.word);
+    // Only what stands in brackets after a reading offers a choice of writings.
+    const forms = reference ? [main] : (said ? writings(main) : [main]).map(tidy);
+    const reading = reference ? "" : tidy(said);
+    const same = !reference && combined.find((other) => !other.reference
+      && other.forms.some((form) => forms.includes(form))
       && (!reading || !other.reading || other.reading === reading));
     if (!same) {
-      combined.push({ entry, main, reading });
+      combined.push({ entry, forms, reading, reference });
       continue;
     }
     const targets = [...same.entry.targets];
     for (const target of entry.targets) {
-      if (!targets.some((t) => t.source === target.source && t.file === target.file)) {
+      if (!targets.some((x) => x.source === target.source && x.file === target.file)) {
         targets.push(target);
       }
     }
-    targets.sort((a, b) => about(a).rank - about(b).rank);
     const word = plainness(entry.word) < plainness(same.entry.word) ? entry.word : same.entry.word;
     same.reading ||= reading;
+    same.forms = [...new Set([...same.forms, ...forms])];
     same.entry = { word, targets, pictures: { ...same.entry.pictures, ...entry.pictures } };
   }
   return combined.map((one) => one.entry);
@@ -328,7 +477,7 @@ const depthNow = () => window.history.state?.depth ?? 0;
 
 // On a phone, the system's back button and gesture work through the page's own
 // history, which therefore has a step for every screen on top of the first, and
-// one for the pop-up. A computer has no need of it.
+// one for the pop-up or the menu. A computer has no need of it.
 function matchHistory() {
   if (!ON_PHONE) return;
   for (let depth = depthNow() + 1; depth < stack.length; depth += 1) {
@@ -338,8 +487,9 @@ function matchHistory() {
 
 function push(view) {
   closePopup();
+  closeMenu();
   if (window.history.state?.popup) {
-    // The pop-up's step becomes the new screen's.
+    // The step of the pop-up or menu becomes the new screen's.
     stack.push(view);
     window.history.replaceState({ depth: stack.length - 1 }, "");
   } else {
@@ -353,7 +503,7 @@ function push(view) {
 function goBack() {
   if (stack.length < 2) return;
   if (ON_PHONE && depthNow() > 0) {
-    // Leaving a screen takes the pop-up's step with it.
+    // Leaving a screen takes the step of anything over it too.
     window.history.go(window.history.state.popup ? -2 : -1);
   } else {
     stack.pop();
@@ -366,9 +516,13 @@ window.addEventListener("popstate", (event) => {
   const depth = event.state?.depth ?? 0;
   if (depth < stack.length - 1) {
     stack.length = depth + 1;
+    closeMenu();
     render();
   } else if (depth === stack.length - 1) {
-    if (!event.state?.popup) closePopup();
+    if (!event.state?.popup) {
+      closePopup();
+      closeMenu();
+    }
   } else {
     // A step left over from screens that are gone.
     window.history.back();
@@ -388,7 +542,7 @@ function render() {
 
   const searching = wide || front.screen === "search";
   byId("search-screen").hidden = !searching;
-  for (const name of ["entry", "settings", "browse", "file"]) {
+  for (const name of ["entry", "settings", "dictionaries", "browse", "file"]) {
     byId(`${name}-screen`).hidden = shown?.screen !== name;
   }
   byId("nothing").hidden = !(wide && !side);
@@ -402,6 +556,7 @@ function render() {
   if (shown?.screen === "entry") drawEntry(shown);
   else entryShown = null;
   if (shown?.screen === "settings") drawSettings();
+  if (shown?.screen === "dictionaries") drawDictionaries();
   if (shown?.screen === "browse") drawBrowse(shown);
   if (shown?.screen === "file") drawFile(shown);
   else fileShown = null;
@@ -412,8 +567,8 @@ function render() {
 // ---- Search ------------------------------------------------------------
 
 let latestSearch = 0;
-// How many matches the search shown has.
-let counted = "";
+// Says how many matches the search shown has, if anything is to be said.
+let counted = null;
 // What the list holds, so that coming back to it does not rebuild it.
 let listShows = null;
 // Counts changes to the open files, after which lists must be made again.
@@ -421,56 +576,120 @@ let shelf = 0;
 
 const searchable = () => files.some((file) => file.headwords !== null);
 
+// A file's name as the end of its path.
+const shortName = (source) => source.split(/[\\/]/).pop();
+
+function describe(problem) {
+  if (problem.key) return t(problem.key);
+  const name = problem.name ? `${problem.name}: ` : "";
+  return name + explain(problem.error);
+}
+
 function drawNotice() {
   const nodes = [];
   if (opening) {
     // The status line says how far it has got.
-    nodes.push(element("p", "辞書を開いています… / Opening dictionaries…"));
+    nodes.push(element("p", t("opening")));
   } else if (!searchable()) {
-    nodes.push(element("p", "辞書がありません。辞書の入ったフォルダを選ぶか、ファイルを開いてください。"));
-    nodes.push(element("p", "No dictionary is open. Choose your dictionary folder, or open a file."));
-    nodes.push(button("辞書フォルダを選ぶ / Choose folder", chooseFolder, "main"));
-    nodes.push(button("ファイルを開く / Open a file", openFile));
+    nodes.push(element("p", t("noDictionary")));
+    nodes.push(button(t("chooseDictionaryFolder"), chooseFolder, "main"));
+    nodes.push(button(t("openAFile"), openFile));
   }
-  if (!opening && problems.length) {
-    nodes.push(button("開けないファイルがあります / Some files did not open", () => {
-      push({ screen: "settings" });
+  if (!opening && problems.length && !noticeRead) {
+    nodes.push(element("p", t("didNotOpen")));
+    const list = element("ul");
+    for (const problem of problems.slice(0, 3)) list.append(element("li", describe(problem)));
+    if (problems.length > 3) list.append(element("li", "…"));
+    nodes.push(list);
+    nodes.push(button(t("details"), () => push({ screen: "settings" })));
+    nodes.push(button(t("dismiss"), () => {
+      noticeRead = true;
+      render();
     }));
   }
   notice.replaceChildren(...nodes);
   notice.hidden = nodes.length === 0;
 }
 
-function resultButton(entry, wide) {
-  const node = button(undefined, () => {
-    touched = true;
-    openEntry(entry);
-  });
-  node.dataset.word = entry.word;
+// Words whose badges have been spread over several rows.
+const spread = new Set();
+
+// A result: the headword, which opens the first dictionary, and a badge for
+// each dictionary, which opens that one.
+function resultRow(entry, wide) {
+  const targets = wantedTargets(entry.targets, entry.word);
+  if (!targets.length) return;
+  const item = element("li", undefined, "result");
+  item.dataset.word = entry.word;
+  item.classList.toggle("spread", spread.has(entry.word));
   const [main, reading] = parts(entry.word);
-  const headline = element("span", undefined, "headline");
+  const headline = button(undefined, () => {}, "headline");
   const word = element("span", undefined, "word");
   appendText(word, main, entry.pictures);
   headline.append(word);
   if (reading) headline.append(element("span", reading, "reading"));
   const badges = element("span", undefined, "badges");
   const seen = new Set();
-  for (const target of entry.targets) {
-    const key = `${target.source}\n${target.dictionary}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+  for (const target of targets) {
+    if (seen.has(groupOf(target))) continue;
+    seen.add(groupOf(target));
     const info = about(target);
     // With room to spare, names are given in full.
-    badges.append(element("span", wide ? info.full : info.short, `badge ${info.colour}`));
+    const badge = button(undefined, () => {}, `badge ${info.colour}`);
+    if (wide) badgeText(badge, info.wide, info.wideVersion);
+    else badgeText(badge, info.short, info.version);
+    badge.dataset.group = groupOf(target);
+    badges.append(badge);
   }
-  node.append(headline, badges);
-  return listItem(results, node);
+  const more = button(spread.has(entry.word) ? "▴" : "▾", () => {}, "more");
+  more.setAttribute("aria-label", t("moreBadges"));
+  more.setAttribute("aria-expanded", spread.has(entry.word));
+  more.hidden = true;
+  const chips = element("div", undefined, "chips");
+  chips.append(badges, more);
+  item.append(headline, chips);
+
+  item.addEventListener("click", (event) => {
+    touched = true;
+    const hit = event.target.closest("button");
+    if (hit === more) {
+      const open = !spread.delete(entry.word);
+      if (open) spread.add(entry.word);
+      item.classList.toggle("spread", open);
+      more.textContent = open ? "▴" : "▾";
+      more.setAttribute("aria-expanded", open);
+      return;
+    }
+    openEntry(entry, { group: hit?.dataset.group });
+  });
+  results.append(item);
+}
+
+// The button for more rows only shows where one row is not enough.
+function fitBadges() {
+  const rows = [...results.querySelectorAll(".result")];
+  const wide = isWide();
+  // Measured first, with every button hidden, so that rows are alike.
+  for (const row of rows) row.querySelector(".more").hidden = true;
+  const crowded = rows.map((row) => {
+    const badges = row.querySelector(".badges");
+    return row.classList.contains("spread") || badges.scrollWidth > badges.clientWidth + 1;
+  });
+  rows.forEach((row, index) => {
+    row.querySelector(".more").hidden = wide || !crowded[index];
+  });
+}
+
+function listEntries(entries, wide) {
+  results.replaceChildren();
+  for (const entry of entries) resultRow(entry, wide);
+  fitBadges();
 }
 
 // Beside an entry, the list shows which word it is.
 function markCurrent() {
   const view = isWide() ? lastWhere((v) => v.screen !== "search") : null;
-  for (const node of results.querySelectorAll("button")) {
+  for (const node of results.querySelectorAll(".result")) {
     if (view?.screen === "entry" && node.dataset.word === view.word) {
       node.setAttribute("aria-current", "true");
     } else {
@@ -488,19 +707,19 @@ async function drawSearch(view) {
   byId("history-head").hidden = !(blank && past.length);
   const key = JSON.stringify([view.query, shelf, wide, blank ? past.map((e) => e.word) : null]);
   if (key === listShows) {
+    fitBadges();
     results.scrollTop = view.scroll;
-    if (!opening && inFront() === view) status.textContent = counted;
+    if (!opening && inFront() === view) status.textContent = counted?.() ?? "";
     return;
   }
   const request = ++latestSearch;
   if (blank) {
     listShows = key;
-    results.replaceChildren();
-    for (const entry of past) resultButton(entry, wide);
+    listEntries(past, wide);
     results.scrollTop = view.scroll;
     markCurrent();
-    counted = past.length || !searchable() ? "" : "言葉を入力してください / Type a word.";
-    if (!opening) status.textContent = counted;
+    counted = past.length || !searchable() ? null : () => t("typeAWord");
+    if (!opening) status.textContent = counted?.() ?? "";
     return;
   }
   if (!searchable()) {
@@ -509,19 +728,17 @@ async function drawSearch(view) {
     return;
   }
   try {
-    const reply = await invoke("lookup", { query: view.query });
+    const reply = await invoke("lookup", { query: view.query, hidden: switchedOff() });
     // Ignore replies that arrive after a newer search has started.
     if (request !== latestSearch) return;
     listShows = key;
-    results.replaceChildren();
-    for (const entry of combine(reply.items.map(keep))) resultButton(entry, wide);
+    listEntries(combine(reply.items.map(keep)), wide);
     results.scrollTop = view.scroll;
     markCurrent();
-    counted = reply.total
-      ? `${reply.total.toLocaleString()} 件` : "見つかりません / No matches";
-    if (!opening) status.textContent = counted;
+    counted = () => (reply.total ? t("found", reply.total) : t("noMatches"));
+    if (!opening) status.textContent = counted();
   } catch (error) {
-    if (request === latestSearch) status.textContent = String(error);
+    if (request === latestSearch) status.textContent = explain(error);
   }
 }
 
@@ -530,23 +747,46 @@ function remember(entry) {
   store("history", past);
 }
 
-// Shows a word's articles, and records it in the history. An entry whose
-// files are no longer open cannot be shown.
-function openEntry(entry, { tab, record = true } = {}) {
-  const targets = entry.targets.filter((target) => fileAt(target.source));
-  if (!targets.length) {
-    status.textContent = "この辞書は開いていません / That dictionary is not open.";
-    return;
-  }
+// Puts a view's articles in the order now chosen, without those switched off,
+// staying on the article that was in front.
+function settle(view) {
+  view.all ??= view.targets;
+  const front = view.targets[view.tab];
+  let targets = wantedTargets(view.all, view.word);
+  // Where everything is switched off, there is still something to show.
+  if (!targets.length) targets = arrange(view.all, view.word);
+  const at = targets.findIndex((target) => sameArticle(target, front));
+  if (front && at < 0) view.scroll = 0;
+  view.targets = targets;
+  view.tab = Math.max(0, at);
+}
+
+// A new view of a word's articles, with one dictionary's in front if asked.
+function entryView(entry, targets, group) {
   const view = {
     screen: "entry",
     word: entry.word,
-    targets,
+    all: targets,
+    targets: [],
     pictures: entry.pictures,
-    tab: tab ?? firstTab({ word: entry.word, targets }),
+    tab: 0,
     scroll: 0,
   };
+  settle(view);
+  view.tab = Math.max(0, view.targets.findIndex((target) => groupOf(target) === group));
+  return view;
+}
+
+// Shows a word's articles, and records it in the history. An entry whose
+// files are no longer open cannot be shown.
+function openEntry(entry, { group, record = true } = {}) {
+  const targets = entry.targets.filter((target) => fileAt(target.source));
+  if (!targets.length) {
+    status.textContent = t("notOpen");
+    return;
+  }
   if (record) remember(entry);
+  const view = entryView(entry, targets, group);
   // Beside the list, one entry takes the place of another.
   if (isWide()) stack.length = stack.indexOf(lastWhere((v) => v.screen === "search")) + 1;
   push(view);
@@ -561,30 +801,89 @@ function currentTarget(view) {
   return view.link ?? view.targets[view.tab] ?? view.targets[0];
 }
 
+// The way the next article is to slide in, after a swipe.
+let slide = "";
+
+function showTab(view, index) {
+  touched = true;
+  dismissPopup();
+  view.tab = index;
+  view.link = null;
+  view.scroll = 0;
+  render();
+}
+
+// One tab along, as a finger moves sideways.
+function turnTab(view, step) {
+  const next = view.tab + step;
+  if (inFront().screen !== "entry" && !isWide()) return;
+  if (next < 0 || next >= view.targets.length) return;
+  slide = step > 0 ? "from-right" : "from-left";
+  showTab(view, next);
+}
+
+// Whether something under the finger can itself still be moved sideways.
+function movesSideways(node, step) {
+  const page = node.ownerDocument;
+  for (let at = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement; at; at = at.parentElement) {
+    const spare = at.scrollWidth - at.clientWidth;
+    if (spare <= 1) continue;
+    const root = at === page.scrollingElement;
+    if (!root && !/auto|scroll/.test(page.defaultView.getComputedStyle(at).overflowX)) continue;
+    if (step > 0 ? at.scrollLeft < spare - 1 : at.scrollLeft > 1) return true;
+  }
+  return false;
+}
+
+// Calls `turn` with 1 for a finger swept to the left, -1 for one to the right.
+function listenForSwipes(node, turn) {
+  let from = null;
+  node.addEventListener("touchstart", (event) => {
+    const finger = event.touches[0];
+    // Two fingers are for enlarging.
+    from = event.touches.length === 1
+      ? { x: finger.clientX, y: finger.clientY, at: event.timeStamp, target: event.target }
+      : null;
+  }, { passive: true });
+  node.addEventListener("touchcancel", () => {
+    from = null;
+  }, { passive: true });
+  node.addEventListener("touchend", (event) => {
+    const start = from;
+    from = null;
+    if (!start || event.touches.length) return;
+    const finger = event.changedTouches[0];
+    const across = finger.clientX - start.x;
+    const down = finger.clientY - start.y;
+    // A quick, level sweep; anything else is scrolling or selecting.
+    if (event.timeStamp - start.at > 700) return;
+    if (Math.abs(across) < 60 || Math.abs(across) < 1.8 * Math.abs(down)) return;
+    if (start.target.ownerDocument.getSelection()?.isCollapsed === false) return;
+    const step = across < 0 ? 1 : -1;
+    if (!movesSideways(start.target, step)) turn(step);
+  }, { passive: true });
+}
+
 function drawTabs(view) {
   const wide = isWide();
-  const group = (t) => `${t.source}\n${t.dictionary}`;
   const counts = new Map();
-  for (const target of view.targets) counts.set(group(target), (counts.get(group(target)) ?? 0) + 1);
+  for (const target of view.targets) {
+    counts.set(groupOf(target), (counts.get(groupOf(target)) ?? 0) + 1);
+  }
   const seen = new Map();
   tabs.replaceChildren();
   view.targets.forEach((target, index) => {
     const info = about(target);
-    const nth = (seen.get(group(target)) ?? 0) + 1;
-    seen.set(group(target), nth);
-    const number = counts.get(group(target)) > 1 ? ` ${nth}` : "";
-    const tab = button(undefined, () => {
-      touched = true;
-      dismissPopup();
-      view.tab = index;
-      view.link = null;
-      view.scroll = 0;
-      render();
-    }, info.colour);
+    const nth = (seen.get(groupOf(target)) ?? 0) + 1;
+    seen.set(groupOf(target), nth);
+    const number = counts.get(groupOf(target)) > 1 ? ` ${nth}` : "";
+    const tab = button(undefined, () => showTab(view, index), info.colour);
     if (wide) {
-      tab.append(element("b", `${info.full}${number}`));
+      const title = element("b");
+      title.append(named(info.wide, info.wideVersion), number);
+      tab.append(title);
     } else {
-      tab.append(element("span", info.name), element("b", `${info.kind}${number}`));
+      tab.append(named(info.name, info.version), element("b", `${info.kind}${number}`));
     }
     tab.title = target.title;
     if (!view.link && index === view.tab) tab.setAttribute("aria-current", "true");
@@ -599,12 +898,13 @@ function jumpTo(page, anchor) {
 }
 
 async function drawEntry(view) {
+  settle(view);
   const target = currentTarget(view);
   const wide = isWide();
   const key = JSON.stringify([view.word, view.tab, view.link, shelf, wide]);
   byId("entry-back").classList.toggle("follows", stack.indexOf(view) > 1);
   // Straight from the list, back leads to the list.
-  byId("entry-back").textContent = stack.indexOf(view) > 1 ? "‹ 戻る" : "‹ 一覧";
+  byId("entry-back").textContent = t(stack.indexOf(view) > 1 ? "back" : "list");
   if (entryShown?.view === view && entryShown.key === key) return;
   entryShown = { view, key };
   closePopup();
@@ -617,13 +917,15 @@ async function drawEntry(view) {
   drawTabs(view);
   tabs.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   pageBox.className = about(target).colour;
+  const from = slide;
+  slide = "";
 
   const request = ++latestPage;
   const file = fileAt(target.source);
   byId("game-font").hidden = !file?.font;
   byId("game-font").setAttribute("aria-pressed", gameFont);
   if (!file) {
-    pageBox.replaceChildren(element("p", "この辞書は開いていません / That dictionary is not open."));
+    pageBox.replaceChildren(element("p", t("notOpen")));
     return;
   }
   try {
@@ -635,14 +937,17 @@ async function drawEntry(view) {
     // this page handle its links and taps.
     frame.setAttribute("sandbox", "allow-same-origin");
     frame.title = view.word;
+    if (from) frame.className = from;
     frame.addEventListener("load", async () => {
       const inner = frame.contentDocument;
       const wanted = view.scroll;
       sizeArticle(inner);
       listenForKeys(inner);
       inner.addEventListener("click", (event) => tapped(event, view, target, inner));
+      listenForSwipes(inner, (step) => turnTab(view, step));
       // Lettering changes where things are, so it comes before scrolling.
       await applyLettering(inner, file.id);
+      fitTouch(inner);
       if (reply.anchor) jumpTo(inner, reply.anchor);
       if (wanted) inner.scrollingElement.scrollTop = wanted;
       inner.addEventListener("scroll", () => {
@@ -654,7 +959,7 @@ async function drawEntry(view) {
     frame.srcdoc = reply.html;
     pageBox.replaceChildren(frame);
   } catch (error) {
-    if (request === latestPage) pageBox.replaceChildren(element("p", String(error)));
+    if (request === latestPage) pageBox.replaceChildren(element("p", explain(error)));
   }
 }
 
@@ -671,7 +976,7 @@ function tapped(event, view, target, page) {
     } else if (href.startsWith("#")) {
       jumpTo(page, href.slice(1));
     } else {
-      status.textContent = "発音などはまだ使えません / Pronunciation is not supported yet";
+      status.textContent = t("noSound");
     }
     return;
   }
@@ -756,27 +1061,73 @@ function closePopup() {
   popup.replaceChildren();
 }
 
-// Closes the pop-up where nothing else is about to take its place.
-function dismissPopup() {
-  const open = !popup.hidden;
+function closeMenu() {
+  menuList.hidden = true;
+  menuCover.hidden = true;
+  byId("menu").setAttribute("aria-expanded", "false");
+}
+
+// On a phone, gives the system's back button something to close.
+function coverStep() {
+  if (!ON_PHONE || window.history.state?.popup) return;
+  matchHistory();
+  window.history.pushState({ depth: stack.length - 1, popup: true }, "");
+}
+
+// Closes the pop-up or menu where nothing else is about to take its place.
+function dismissOverlay() {
+  const open = !popup.hidden || !menuList.hidden;
   closePopup();
+  closeMenu();
   if (open && window.history.state?.popup) window.history.back();
 }
 
-// Which dictionaries explain a word in the other language, best first.
-function otherLanguageFirst(word) {
-  const order = hasJapanese(word) ? ["和英", "国語", "英和"] : ["英和", "和英", "国語"];
-  return (target) => {
-    const at = order.indexOf(target.dictionary);
-    return at < 0 ? order.length : at;
-  };
+const dismissPopup = () => {
+  if (!popup.hidden) dismissOverlay();
+};
+
+function openMenu() {
+  touched = true;
+  if (!menuList.hidden) {
+    dismissOverlay();
+    return;
+  }
+  coverStep();
+  menuList.hidden = false;
+  menuCover.hidden = false;
+  byId("menu").setAttribute("aria-expanded", "true");
+}
+
+async function toSettings() {
+  if (inFront().screen === "settings") {
+    dismissOverlay();
+    return;
+  }
+  await refreshAccess();
+  push({ screen: "settings" });
+}
+
+function toDictionaries() {
+  if (inFront().screen === "dictionaries") dismissOverlay();
+  else push({ screen: "dictionaries" });
+}
+
+async function quit() {
+  dismissOverlay();
+  saveNow();
+  try {
+    await invoke("quit");
+  } catch (error) {
+    status.textContent = explain(error);
+  }
 }
 
 // What to type to search for a headword: its first written form, without the
 // marks that show how it divides or how common it is.
 function searchText(word) {
-  const [main] = parts(word.split(" → ")[0]);
-  const plain = main.split(/[,，、]/)[0]
+  const [main, said] = parts(word.split(" → ")[0]);
+  const first = said ? writings(main)[0] : main;
+  const plain = first.split(/[,，、]/)[0]
     .replace(/（[^）]*）/g, "")
     .replace(/[·‧‐▼▽×△〈〉《》\ue000-\uefff]/g, "")
     .trim();
@@ -821,9 +1172,9 @@ async function lookUp({ text, position }) {
   const request = ++latestWord;
   let found;
   try {
-    found = await invoke("word_at", { text, position });
+    found = await invoke("word_at", { text, position, hidden: switchedOff() });
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = explain(error);
     return;
   }
   if (request !== latestWord) return;
@@ -850,93 +1201,117 @@ async function lookUp({ text, position }) {
     .slice(0, 8);
   if (!choices.length) {
     dismissPopup();
-    status.textContent = "辞書にありません / Not in the dictionaries";
+    status.textContent = t("notInDictionaries");
     return;
   }
   status.textContent = "";
-  if (ON_PHONE && !window.history.state?.popup) {
-    matchHistory();
-    window.history.pushState({ depth: stack.length - 1, popup: true }, "");
-  }
-  drawPopup(choices, 0);
+  coverStep();
+  showPopup(choices);
 }
 
-function drawPopup(choices, chosen, tab) {
-  const request = ++latestWord;
-  const { entry } = choices[chosen];
-  const rank = otherLanguageFirst(choices[chosen].surface);
-  // Positions of the entry's articles, the most useful first.
-  const order = entry.targets.map((_, i) => i)
-    .sort((a, b) => rank(entry.targets[a]) - rank(entry.targets[b]) || a - b);
-  const shown = tab ?? order[0];
+// The pop-up is built once for a tapped word. Choosing another word or another
+// dictionary changes only what it must, and never its size.
+function showPopup(choices) {
+  let chosen = 0;
+  let shown = 0;
+  // The chosen word's articles, and the first for each dictionary.
+  let targets = [];
+  let firsts = [];
 
   const heading = element("div", undefined, "headline");
-  const [main, reading] = parts(entry.word);
-  const word = element("span", undefined, "word");
-  appendText(word, main, entry.pictures);
-  heading.append(word);
-  if (reading) heading.append(element("span", reading, "reading"));
   const close = button("✕", dismissPopup);
-  close.setAttribute("aria-label", "閉じる / Close");
+  close.setAttribute("aria-label", t("close"));
   const head = element("div", undefined, "top");
   head.append(heading, close);
+  const words = element("div", undefined, "row words");
+  const sources = element("div", undefined, "row sources");
+  const meaning = element("div", t("loading"), "meaning");
+  const actions = element("div", undefined, "actions");
+  actions.append(
+    button(t("openArticle"), () => {
+      const { entry } = choices[chosen];
+      remember(entry);
+      push(entryView(entry, entry.targets, groupOf(targets[shown])));
+    }, "main"),
+    button(t("search"), () => {
+      push({ screen: "search", query: searchText(choices[chosen].entry.word), scroll: 0 });
+    }),
+  );
 
-  const others = element("div", undefined, "row words");
+  const pickSource = (index) => {
+    shown = firsts[index];
+    [...sources.children].forEach((node, i) => {
+      if (i === index) node.setAttribute("aria-current", "true");
+      else node.removeAttribute("aria-current");
+    });
+    sources.children[index]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const request = ++latestWord;
+    const target = targets[shown];
+    const file = fileAt(target.source);
+    meaning.classList.add("waiting");
+    const say = (text) => {
+      if (request !== latestWord) return;
+      meaning.textContent = text;
+      meaning.scrollTop = 0;
+      meaning.classList.remove("waiting");
+    };
+    invoke("read_article", { source: file?.id ?? 0, target: target.file })
+      .then((reply) => say(openingLines(reply.html, reply.anchor)))
+      .catch((error) => say(explain(error)));
+  };
+
+  const pickWord = (index) => {
+    chosen = index;
+    const { entry, surface } = choices[index];
+    // The dictionaries that explain the word in the other language come first.
+    targets = wantedTargets(entry.targets, surface);
+    if (!targets.length) targets = arrange(entry.targets, surface);
+
+    const [main, reading] = parts(entry.word);
+    const word = element("span", undefined, "word");
+    appendText(word, main, entry.pictures);
+    heading.replaceChildren(word);
+    if (reading) heading.append(element("span", reading, "reading"));
+
+    [...words.children].forEach((node, i) => {
+      if (i === index) node.setAttribute("aria-current", "true");
+      else node.removeAttribute("aria-current");
+    });
+    words.children[index]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+    sources.replaceChildren();
+    firsts = [];
+    const seen = new Set();
+    targets.forEach((target, at) => {
+      if (seen.has(groupOf(target))) return;
+      seen.add(groupOf(target));
+      const info = about(target);
+      const number = firsts.push(at) - 1;
+      const node = button(undefined, () => pickSource(number), `badge ${info.colour}`);
+      sources.append(badgeText(node, info.short, info.version));
+    });
+    sources.scrollLeft = 0;
+    pickSource(0);
+  };
+
   choices.forEach((choice, index) => {
-    const node = button(undefined, () => drawPopup(choices, index), "choice");
+    const node = button(undefined, () => pickWord(index), "choice");
     const [written, said] = parts(choice.entry.word);
     // Words written alike are told apart by their readings.
     const alike = choices.some((other, i) => i !== index && parts(other.entry.word)[0] === written);
     appendText(node, alike && said ? `${written}（${said}）` : written, choice.entry.pictures);
-    if (index === chosen) node.setAttribute("aria-current", "true");
-    others.append(node);
+    words.append(node);
   });
-  others.hidden = choices.length < 2;
+  words.hidden = choices.length < 2;
 
-  // One button for each dictionary that has the word.
-  const dictionaries = element("div", undefined, "row sources");
-  const seen = new Set();
-  for (const index of order) {
-    const target = entry.targets[index];
-    const key = `${target.source}\n${target.dictionary}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const info = about(target);
-    const node = button(info.short, () => drawPopup(choices, chosen, index), `badge ${info.colour}`);
-    const current = entry.targets[shown];
-    if (key === `${current.source}\n${current.dictionary}`) node.setAttribute("aria-current", "true");
-    dictionaries.append(node);
-  }
+  listenForSwipes(meaning, (step) => {
+    const at = firsts.indexOf(shown) + step;
+    if (at >= 0 && at < firsts.length) pickSource(at);
+  });
 
-  const meaning = element("div", "読み込み中 / Loading…", "meaning");
-  const actions = element("div", undefined, "actions");
-  actions.append(
-    button("記事を開く / Open", () => {
-      remember(entry);
-      push({
-        screen: "entry",
-        word: entry.word,
-        targets: entry.targets,
-        pictures: entry.pictures,
-        tab: shown,
-        scroll: 0,
-      });
-    }, "main"),
-    button("検索 / Search", () => {
-      push({ screen: "search", query: searchText(entry.word), scroll: 0 });
-    }),
-  );
-  popup.replaceChildren(head, others, dictionaries, meaning, actions);
+  popup.replaceChildren(head, words, sources, meaning, actions);
   popup.hidden = false;
-  others.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-
-  const target = entry.targets[shown];
-  const file = fileAt(target.source);
-  invoke("read_article", { source: file?.id ?? 0, target: target.file }).then((reply) => {
-    if (request === latestWord) meaning.textContent = openingLines(reply.html, reply.anchor);
-  }).catch((error) => {
-    if (request === latestWord) meaning.textContent = String(error);
-  });
+  pickWord(0);
 }
 
 // ---- Opening files -------------------------------------------------------
@@ -946,6 +1321,11 @@ function filesChanged(open) {
   shelf += 1;
 }
 
+function forgetProblems() {
+  problems = [];
+  noticeRead = false;
+}
+
 // Opens one file, noting what goes wrong. Returns whether it is now open.
 async function openOne(source, name) {
   try {
@@ -953,7 +1333,7 @@ async function openOne(source, name) {
     filesChanged(reply.open);
     return true;
   } catch (error) {
-    problems.push(`${name ?? source}: ${error}`);
+    problems.push({ name: name ?? shortName(source), error: String(error), source });
     return false;
   }
 }
@@ -962,21 +1342,21 @@ async function openOne(source, name) {
 async function openFolder() {
   if (!settings.folder) return;
   if (access.android && !access.granted) {
-    problems.push("フォルダを読む許可がありません / No permission to read the folder.");
+    problems.push({ key: "noPermission" });
     return;
   }
   let found;
   try {
     found = await invoke("scan_folder", { folder: settings.folder });
   } catch (error) {
-    problems.push(String(error));
+    problems.push({ error: String(error) });
     return;
   }
   if (!found.length) {
-    problems.push("フォルダに辞書がありません / No dictionaries in the folder.");
+    problems.push({ key: "folderEmpty" });
   }
   for (const [index, place] of found.entries()) {
-    status.textContent = `開いています ${index + 1}/${found.length}　${place.name}`;
+    status.textContent = t("openingOne", index + 1, found.length, place.name);
     const already = fileAt(place.source);
     if (await openOne(place.source, place.name)) {
       if (!already) fromFolder.add(place.source);
@@ -1005,7 +1385,7 @@ async function close(source) {
   try {
     filesChanged(await invoke("close_file", { source: file.id }));
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = explain(error);
     return;
   }
   fonts.delete(file.id);
@@ -1014,7 +1394,7 @@ async function close(source) {
 
 // Reads the folder again, dropping what came from it before.
 async function reloadFolder() {
-  problems = [];
+  forgetProblems();
   await whileOpening(async () => {
     for (const source of [...fromFolder]) await close(source);
     await openFolder();
@@ -1025,7 +1405,7 @@ async function refreshAccess() {
   try {
     access = await invoke("storage_access");
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = explain(error);
   }
 }
 
@@ -1037,7 +1417,7 @@ async function chooseFolder() {
       const folder = await invoke("pick_folder");
       if (folder) await useFolder(folder);
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = explain(error);
     }
     return;
   }
@@ -1061,17 +1441,17 @@ async function allow() {
   try {
     await invoke("request_storage_access");
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = explain(error);
   }
 }
 
 // Opens a file the user chose, and remembers it for next time.
 async function openChosen(sources) {
-  problems = [];
+  forgetProblems();
   let opened = 0;
   await whileOpening(async () => {
     for (const source of sources) {
-      status.textContent = "開いています / Opening…";
+      status.textContent = t("openingFile");
       if (!(await openOne(source))) continue;
       opened += 1;
       // A phone's own chooser gives addresses that stop working later.
@@ -1096,29 +1476,40 @@ async function openFile() {
     const sources = await invoke("pick_files");
     if (sources) await openChosen(sources);
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = explain(error);
   }
 }
 
 // ---- Settings ------------------------------------------------------------
 
 function drawSettings() {
-  byId("folder-name").textContent = settings.folder
-    ?? "まだ選ばれていません / None chosen. Its dictionaries open every time the app starts.";
+  byId("folder-name").textContent = settings.folder ?? t("noFolder");
   byId("reload-folder").hidden = !settings.folder;
   byId("forget-folder").hidden = !settings.folder;
   byId("access").hidden = !(access.android && !access.granted);
   byId("choose-folder").disabled = opening || (access.android && !access.granted);
   byId("reload-folder").disabled = opening;
   byId("open").disabled = opening;
-  byId("problems").replaceChildren(...problems.map((text) => element("li", text)));
+  byId("problems").replaceChildren(...problems.map((problem) => {
+    const item = element("li", describe(problem));
+    // A file remembered from before would otherwise fail every time.
+    if (settings.files.includes(problem.source)) {
+      item.append(button(t("forgetFile"), () => {
+        settings.files = settings.files.filter((source) => source !== problem.source);
+        store("settings", settings);
+        problems = problems.filter((other) => other !== problem);
+        render();
+      }));
+    }
+    return item;
+  }));
 
   const list = byId("open-files");
   list.replaceChildren();
   for (const file of files) {
     const item = element("li");
     item.append(element("span", file.name, "name"));
-    item.append(button("中を見る / Look inside", () => {
+    item.append(button(t("lookInside"), () => {
       push({ screen: "file", source: file.source, filter: "" });
     }));
     const shut = button("✕", async () => {
@@ -1127,11 +1518,164 @@ function drawSettings() {
       await close(file.source);
       render();
     });
-    shut.setAttribute("aria-label", `閉じる / Close ${file.name}`);
+    shut.setAttribute("aria-label", t("closeFile", file.name));
     item.append(shut);
     list.append(item);
   }
-  if (!files.length) list.append(element("li", "なし / None"));
+  if (!files.length) list.append(element("li", t("none")));
+}
+
+// Every open dictionary once, those of one kind in the order chosen.
+function allDictionaries() {
+  const found = new Map();
+  for (const file of files) {
+    for (const dictionary of file.kinds ?? []) {
+      const target = {
+        source: file.source, label: file.name, edition: file.edition, dictionary,
+      };
+      if (!found.has(keyOf(target))) found.set(keyOf(target), target);
+    }
+  }
+  return [...found.values()].sort((a, b) => placeOf(a) - placeOf(b));
+}
+
+// Something about the dictionaries changed, so lists must be made again.
+function dictionariesChanged() {
+  store("settings", settings);
+  shelf += 1;
+}
+
+// Changes places with the neighbour above (-1) or below (+1) of the same kind.
+function moveDictionary(target, neighbour) {
+  const order = [...settings.order];
+  // Every open dictionary needs a place before two can change theirs.
+  for (const other of allDictionaries()) {
+    if (!order.includes(keyOf(other))) order.push(keyOf(other));
+  }
+  const a = order.indexOf(keyOf(target));
+  const b = order.indexOf(keyOf(neighbour));
+  [order[a], order[b]] = [order[b], order[a]];
+  settings.order = order;
+  dictionariesChanged();
+  render();
+}
+
+function mark(target, change) {
+  const key = keyOf(target);
+  const next = { ...settings.marks[key], ...change };
+  for (const [name, value] of Object.entries(next)) {
+    if (!value) delete next[name];
+  }
+  if (Object.keys(next).length) settings.marks[key] = next;
+  else delete settings.marks[key];
+  dictionariesChanged();
+}
+
+// The dictionary whose name and colour are being changed.
+let editing = null;
+
+function dictionaryRow(target, above, below) {
+  const key = keyOf(target);
+  const info = about(target);
+  const item = element("li");
+  item.dataset.key = key;
+  item.classList.toggle("off", isHidden(target));
+
+  const shown = element("input");
+  shown.type = "checkbox";
+  shown.checked = !isHidden(target);
+  shown.setAttribute("aria-label", `${t("show")}: ${info.wide}`);
+  shown.addEventListener("change", () => {
+    mark(target, { hidden: !shown.checked });
+    render();
+  });
+  const badge = badgeText(element("span", undefined, `badge ${info.colour}`),
+    info.short, info.version);
+  const label = element("label");
+  label.append(shown, badge);
+
+  const move = (symbol, name, neighbour) => {
+    const node = button(symbol, () => moveDictionary(target, neighbour));
+    node.disabled = !neighbour;
+    node.setAttribute("aria-label", t(name));
+    return node;
+  };
+  const edit = button("✎", () => {
+    editing = editing === key ? null : key;
+    render();
+  });
+  edit.setAttribute("aria-label", t("edit"));
+  edit.setAttribute("aria-expanded", editing === key);
+  const controls = element("div", undefined, "controls");
+  controls.append(label, move("▲", "moveUp", above), move("▼", "moveDown", below), edit);
+  const usual = usualLooks(target);
+  item.append(controls, element("div", `${usual.full}　${target.label}`, "full"));
+
+  if (editing === key) {
+    const name = element("input");
+    name.type = "text";
+    name.maxLength = 16;
+    name.lang = "ja";
+    name.value = settings.marks[key]?.label ?? "";
+    name.placeholder = usual.short;
+    name.setAttribute("aria-label", t("badgeName"));
+    const version = element("input");
+    version.type = "text";
+    version.maxLength = 8;
+    version.lang = "ja";
+    version.value = settings.marks[key]?.version ?? "";
+    version.placeholder = usual.version || t("editionExample");
+    version.setAttribute("aria-label", t("edition"));
+    // Only the badge changes while typing, so the keyboard stays.
+    for (const [field, part] of [[name, "label"], [version, "version"]]) {
+      field.addEventListener("input", () => {
+        mark(target, { [part]: field.value.trim() });
+        const now = about(target);
+        badgeText(badge, now.short, now.version);
+      });
+    }
+    const colours = element("div", undefined, "buttons");
+    colours.setAttribute("role", "group");
+    colours.setAttribute("aria-label", t("badgeColour"));
+    for (const colour of COLOURS) {
+      const swatch = button("あ", () => {
+        mark(target, { colour });
+        render();
+      }, `swatch ${colour}`);
+      swatch.setAttribute("aria-label", colour);
+      swatch.setAttribute("aria-pressed", info.colour === colour);
+      colours.append(swatch);
+    }
+    const restore = button(t("restore"), () => {
+      mark(target, { label: null, version: null, colour: null });
+      render();
+    });
+    const editor = element("div", undefined, "editor");
+    editor.append(name, version, colours, restore);
+    item.append(editor);
+  }
+  return item;
+}
+
+function drawDictionaries() {
+  const box = byId("dictionary-list");
+  const all = allDictionaries();
+  box.replaceChildren();
+  if (!all.length) {
+    box.append(element("p", t("noneOpen")));
+    return;
+  }
+  const main = KIND_ORDER.japanese;
+  for (const kind of [...main, null]) {
+    const group = all.filter((target) => (
+      kind ? target.dictionary === kind : !main.includes(target.dictionary)));
+    if (!group.length) continue;
+    const list = element("ul");
+    group.forEach((target, index) => {
+      list.append(dictionaryRow(target, group[index - 1], group[index + 1]));
+    });
+    box.append(element("h2", kind ?? t("otherKinds")), list);
+  }
 }
 
 // ---- Choosing a folder or file on a phone --------------------------------
@@ -1156,12 +1700,12 @@ async function drawBrowse(view) {
   use.hidden = true;
   const enter = (path) => push({ screen: "browse", path, purpose: view.purpose });
   if (!view.path) {
-    byId("browse-path").textContent = "場所を選んでください / Where is the folder?";
+    byId("browse-path").textContent = t("where");
     access.roots.forEach((root, index) => {
-      const name = index ? `SDカードなど / Other storage (${root})` : "本体 / Phone storage";
+      const name = index ? t("otherStorage", root) : t("phoneStorage");
       listItem(list, button(`📁 ${name}`, () => enter(root)));
       if (!index) {
-        listItem(list, button("📁 ダウンロード / Download", () => enter(`${root}/Download`)));
+        listItem(list, button(`📁 ${t("download")}`, () => enter(`${root}/Download`)));
       }
     });
     return;
@@ -1170,7 +1714,7 @@ async function drawBrowse(view) {
   try {
     const folder = await invoke("browse", { path: view.path });
     if (request !== latestBrowse) return;
-    if (folder.parent) listItem(list, button("⬆ 上のフォルダ / Up", () => enter(folder.parent)));
+    if (folder.parent) listItem(list, button(`⬆ ${t("up")}`, () => enter(folder.parent)));
     for (const place of folder.folders) {
       listItem(list, button(`📁 ${place.name}`, () => enter(place.source)));
     }
@@ -1180,21 +1724,21 @@ async function drawBrowse(view) {
           leaveBrowsing();
           await openChosen([place.source]);
         } else {
-          status.textContent = "フォルダを選ぶには上のボタン / Use the button above to choose this folder.";
+          status.textContent = t("useButtonAbove");
         }
       }, "dictionary"));
     }
     if (!folder.folders.length && !folder.files.length) {
-      list.append(element("li", "（空 / empty）"));
+      list.append(element("li", t("empty")));
     }
     if (view.purpose === "folder") {
       use.hidden = false;
       const found = await invoke("scan_folder", { folder: view.path });
       if (request !== latestBrowse) return;
-      byId("use-count").textContent = `辞書 ${found.length} 件 / ${found.length} found`;
+      byId("use-count").textContent = t("dictionaryCount", found.length);
     }
   } catch (error) {
-    if (request === latestBrowse) list.append(element("li", String(error)));
+    if (request === latestBrowse) list.append(element("li", explain(error)));
   }
 }
 
@@ -1231,17 +1775,17 @@ async function listFiles(view, file) {
       }));
     }
     const limited = listing.matched > listing.items.length
-      ? ` (showing ${listing.items.length}; type to narrow)` : "";
-    const guides = file.articles != null;
-    status.textContent = `${listing.matched} ${guides ? "guides / 付録" : "files"}${limited}`;
+      ? t("showingOnly", listing.items.length) : "";
+    const count = t(file.articles != null ? "guideCount" : "fileCount", listing.matched);
+    status.textContent = `${count}${limited}`;
   } catch (error) {
-    if (request === latestList) status.textContent = String(error);
+    if (request === latestList) status.textContent = explain(error);
   }
 }
 
 function drawFile(view) {
   const file = fileAt(view.source);
-  const key = JSON.stringify([view.source, shelf]);
+  const key = JSON.stringify([view.source, shelf, settings.language]);
   if (fileShown?.view === view && fileShown.key === key) return;
   fileShown = { view, key };
   latestPreview += 1;
@@ -1250,20 +1794,22 @@ function drawFile(view) {
   fileList.replaceChildren();
   fileBody.replaceChildren();
   if (!file) return;
-  fileFilter.placeholder = file.articles != null ? "付録 / Filter guides" : "ファイル名 / Filter file names";
+  fileFilter.placeholder = t(file.articles != null ? "filterGuides" : "filterFiles");
   fileFilter.setAttribute("aria-label", fileFilter.placeholder);
   if (file.articles != null) {
     fileBody.append(
-      element("p", `${file.articles.toLocaleString()} articles, `
-        + `${file.headwords.toLocaleString()} headwords`),
-      element("p", "付録（使い方など）は一覧から開けます / Open the guides and appendices from the list."),
+      element("p", t("articleCounts",
+        file.articles.toLocaleString(), file.headwords.toLocaleString())),
+      element("p", t("openGuides")),
     );
   } else {
-    const words = file.headwords === null ? "" : `${file.headwords.toLocaleString()} headwords, `;
+    if (file.headwords !== null) {
+      fileBody.append(element("p", t("headwordCount", file.headwords.toLocaleString())));
+    }
     fileBody.append(
-      element("p", `${words}${file.files.toLocaleString()} internal files, `
-        + `${file.size.toLocaleString()} bytes`),
-      button("Report", () => showReport(file.id)),
+      element("p", t("containerCounts",
+        file.files.toLocaleString(), file.size.toLocaleString())),
+      button(t("report"), () => showReport(file.id)),
     );
   }
   listFiles(view, file);
@@ -1337,7 +1883,7 @@ function drawPreview(target, bytes, choice) {
 
 async function showFile(id, item) {
   const request = ++latestPreview;
-  fileBody.replaceChildren(element("p", "読み込み中 / Loading…"));
+  fileBody.replaceChildren(element("p", t("loading")));
   try {
     const preview = await invoke("read_file", { source: id, name: item.name });
     if (request !== latestPreview) return;
@@ -1345,7 +1891,7 @@ async function showFile(id, item) {
     const bytes = new Uint8Array(preview.bytes);
     const choice = element("select");
     for (const [value, label] of [
-      ["auto", "Auto"], ["shift_jis", "Shift_JIS"], ["utf-8", "UTF-8"],
+      ["auto", t("auto")], ["shift_jis", "Shift_JIS"], ["utf-8", "UTF-8"],
       ["utf-16le", "UTF-16"], ["hex", "Hex"],
     ]) {
       const option = element("option", label);
@@ -1355,22 +1901,22 @@ async function showFile(id, item) {
     const body = element("div", undefined, "preview");
     choice.addEventListener("change", () => drawPreview(body, bytes, choice.value));
 
-    const shown = bytes.length < preview.length ? `, first ${bytes.length} shown` : "";
-    const info = element("p", `${preview.length} bytes${shown} `);
+    const shown = bytes.length < preview.length ? t("firstShown", bytes.length) : "";
+    const info = element("p", `${t("byteCount", preview.length)}${shown} `);
     info.append(choice);
     fileBody.replaceChildren(element("h2", item.name), info, body);
     fileBody.scrollTop = 0;
     drawPreview(body, bytes, "auto");
   } catch (error) {
     if (request === latestPreview) {
-      fileBody.replaceChildren(element("h2", item.name), element("p", String(error)));
+      fileBody.replaceChildren(element("h2", item.name), element("p", explain(error)));
     }
   }
 }
 
 async function showReport(id) {
   const request = ++latestPreview;
-  fileBody.replaceChildren(element("p", "Preparing report…"));
+  fileBody.replaceChildren(element("p", t("preparing")));
   try {
     const text = await invoke("report", { source: id });
     if (request !== latestPreview) return;
@@ -1378,19 +1924,19 @@ async function showReport(id) {
     const box = element("textarea");
     box.readOnly = true;
     box.value = text;
-    const copy = button("コピー / Copy", async () => {
+    const copy = button(t("copy"), async () => {
       try {
         await navigator.clipboard.writeText(text);
-        copy.textContent = "Copied";
+        copy.textContent = t("copied");
       } catch {
         box.select();
         document.execCommand("copy");
-        copy.textContent = "Selected and copied";
+        copy.textContent = t("selectedAndCopied");
       }
     });
     fileBody.replaceChildren(copy, box);
   } catch (error) {
-    fileBody.replaceChildren(element("p", String(error)));
+    fileBody.replaceChildren(element("p", explain(error)));
   }
 }
 
@@ -1400,13 +1946,17 @@ async function showReport(id) {
 function restored(saved) {
   const views = [];
   for (const view of saved?.stack ?? []) {
-    if (view.screen === "search" || view.screen === "settings") views.push(view);
+    if (["search", "settings", "dictionaries"].includes(view.screen)) views.push(view);
     else if (view.screen === "entry") {
+      const open = (list) => (list ?? []).filter((target) => fileAt(target.source));
+      const all = open(view.all ?? view.targets);
+      if (!all.length || (view.link && !fileAt(view.link.source))) continue;
       const wanted = view.targets?.[view.tab];
-      const targets = (view.targets ?? []).filter((target) => fileAt(target.source));
-      if (!targets.length || (view.link && !fileAt(view.link.source))) continue;
+      const targets = open(view.targets);
       const tab = targets.indexOf(wanted);
-      views.push({ ...view, targets, tab: Math.max(0, tab), scroll: tab < 0 ? 0 : view.scroll });
+      views.push({
+        ...view, all, targets, tab: Math.max(0, tab), scroll: tab < 0 ? 0 : view.scroll,
+      });
     } else if (view.screen === "browse" && access.granted) views.push(view);
     else if (view.screen === "file" && fileAt(view.source)) views.push(view);
   }
@@ -1418,6 +1968,7 @@ async function start() {
   const saved = load("state", null);
   const first = saved?.stack?.[0];
   if (first?.screen === "search") stack = [{ ...first }];
+  applyLanguage();
   applySize();
   applyTheme();
   await refreshAccess();
@@ -1467,12 +2018,25 @@ fileFilter.addEventListener("input", () => {
 });
 
 for (const back of document.querySelectorAll(".back")) back.addEventListener("click", goBack);
-byId("menu").addEventListener("click", async () => {
-  touched = true;
-  if (inFront().screen === "settings") return;
-  await refreshAccess();
-  push({ screen: "settings" });
-});
+byId("menu").addEventListener("click", openMenu);
+menuCover.addEventListener("click", dismissOverlay);
+byId("menu-settings").addEventListener("click", toSettings);
+byId("menu-dictionaries").addEventListener("click", toDictionaries);
+byId("menu-quit").addEventListener("click", quit);
+byId("to-dictionaries").addEventListener("click", toDictionaries);
+for (const choice of byId("languages").children) {
+  choice.addEventListener("click", () => {
+    settings.language = choice.dataset.languageChoice;
+    store("settings", settings);
+    applyLanguage();
+    // Everything drawn by now is in the other language.
+    shelf += 1;
+    status.textContent = "";
+    render();
+  });
+}
+// A row of badges may stop fitting when the list changes width.
+new ResizeObserver(fitBadges).observe(results);
 byId("clear-history").addEventListener("click", () => {
   past = [];
   store("history", past);
@@ -1525,6 +2089,7 @@ window.addEventListener("mouseup", (event) => {
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "hidden") {
     saveNow();
+    if (!menuList.hidden) dismissOverlay();
     return;
   }
   if (!access.android) return;

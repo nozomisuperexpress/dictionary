@@ -9,6 +9,9 @@ use crate::its::Error;
 /// Largest member that will be read.
 const MEMBER_LIMIT: u64 = 64 * 1024 * 1024;
 
+/// Said of archives using the 64-bit extensions.
+pub(crate) const TOO_LARGE: &str = "This kind of large zip file is not supported.";
+
 fn fail<T>(message: &str) -> Result<T, Error> {
     Err(Error(message.to_string()))
 }
@@ -57,7 +60,7 @@ impl<R: Read + Seek> Zip<R> {
         let length = u64::from(u32_at(&tail, end + 12));
         let offset = u64::from(u32_at(&tail, end + 16));
         if count == 0xFFFF || offset == 0xFFFF_FFFF {
-            return fail("This kind of large zip file is not supported.");
+            return fail(TOO_LARGE);
         }
         if offset + length > size || length > MEMBER_LIMIT {
             return fail("The zip directory is damaged.");

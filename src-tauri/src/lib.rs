@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use dict_core::book::{self, Book};
 use dict_core::display_name;
-use dict_core::index::{search_all, Index, Row};
+use dict_core::index::{search_wanted, Index, Row};
 use dict_core::{scan, words};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -28,6 +28,8 @@ struct Loaded {
     size: u64,
     /// Which published dictionaries it holds, where that can be told.
     edition: Option<&'static str>,
+    /// The dictionaries its headwords lead to.
+    kinds: Vec<&'static str>,
     book: Book<File>,
 }
 
@@ -45,6 +47,7 @@ impl Loaded {
             name: self.name.clone(),
             source: self.source.clone(),
             edition: self.edition,
+            kinds: self.kinds.clone(),
             size: self.size,
             files,
             headwords: self.book.index().map(|index| index.headwords.len()),
@@ -96,6 +99,8 @@ struct Summary {
     /// run to the next.
     source: String,
     edition: Option<&'static str>,
+    /// The dictionaries its headwords lead to.
+    kinds: Vec<&'static str>,
     size: u64,
     files: usize,
     /// Number of headwords, if the file is a dictionary.
@@ -209,6 +214,7 @@ struct Fresh {
     book: Book<File>,
     size: u64,
     edition: Option<&'static str>,
+    kinds: Vec<&'static str>,
 }
 
 /// An address handed out by Android, or else a place on disk.
@@ -250,10 +256,12 @@ fn load(app: &AppHandle, source: &str) -> Result<Fresh, String> {
     let size = file.metadata().map_or(0, |data| data.len());
     let mut book = book::open(file, place.as_deref()).map_err(|error| error.to_string())?;
     let edition = book.edition();
+    let kinds = book.index().map(Index::dictionaries).unwrap_or_default();
     Ok(Fresh {
         book,
         size,
         edition,
+        kinds,
     })
 }
 
@@ -325,6 +333,22 @@ async fn set_appearance(choice: String, dark: bool, app: AppHandle) -> Result<()
     app.storage().appearance(dark)
 }
 
+/// Leaves the app.
+#[tauri::command]
+async fn quit(app: AppHandle) -> Result<(), String> {
+    // A computer does the same as when its window is closed.
+    #[cfg(desktop)]
+    match tauri::Manager::get_webview_window(&app, "main") {
+        Some(window) => window.close().map_err(|error| error.to_string()),
+        None => {
+            app.exit(0);
+            Ok(())
+        }
+    }
+    #[cfg(not(desktop))]
+    app.storage().quit()
+}
+
 /// The folders and possible dictionaries in one folder.
 #[tauri::command]
 async fn browse(app: AppHandle, path: String) -> Result<Folder, String> {
@@ -390,6 +414,7 @@ async fn open_source(
                     source: source.clone(),
                     size: fresh.size,
                     edition: fresh.edition,
+                    kinds: fresh.kinds,
                     book: fresh.book,
                 });
                 id
@@ -458,12 +483,39 @@ fn found(shelf: &Shelf, ids: &[u32], indexes: &[&Index], row: Row) -> Found {
     }
 }
 
-/// Searches every open dictionary.
+/// A dictionary the user has switched off.
+#[derive(serde::Deserialize)]
+struct Hidden {
+    /// The open file that holds it.
+    source: u32,
+    dictionary: String,
+}
+
+/// Whether an article, given by the position of its index and its number, is in
+/// a dictionary that is switched on.
+fn switched_on<'a>(
+    hidden: &'a [Hidden],
+    ids: &'a [u32],
+    indexes: &'a [&Index],
+) -> impl Fn(usize, u32) -> bool + 'a {
+    move |which, id| {
+        !hidden
+            .iter()
+            .any(|h| h.source == ids[which] && h.dictionary == indexes[which].dictionary_name(id))
+    }
+}
+
+/// Searches every open dictionary that is switched on.
 #[tauri::command]
-async fn lookup(query: String, library: State<'_, Library>) -> Result<Results, String> {
+async fn lookup(
+    query: String,
+    hidden: Vec<Hidden>,
+    library: State<'_, Library>,
+) -> Result<Results, String> {
     library.with(|shelf| {
         let (ids, indexes) = indexes(shelf)?;
-        let (rows, total) = search_all(&indexes, &query, RESULT_LIMIT);
+        let wanted = switched_on(&hidden, &ids, &indexes);
+        let (rows, total) = search_wanted(&indexes, &query, RESULT_LIMIT, &wanted);
         let items = rows
             .into_iter()
             .map(|row| found(shelf, &ids, &indexes, row))
@@ -477,11 +529,13 @@ async fn lookup(query: String, library: State<'_, Library>) -> Result<Results, S
 async fn word_at(
     text: String,
     position: usize,
+    hidden: Vec<Hidden>,
     library: State<'_, Library>,
 ) -> Result<Vec<Word>, String> {
     library.with(|shelf| {
         let (ids, indexes) = indexes(shelf)?;
-        Ok(words::word_at(&indexes, &text, position)
+        let wanted = switched_on(&hidden, &ids, &indexes);
+        Ok(words::word_at_wanted(&indexes, &text, position, &wanted)
             .into_iter()
             .map(|word| Word {
                 start: word.start,
@@ -605,6 +659,7 @@ pub fn run() {
             storage_access,
             request_storage_access,
             set_appearance,
+            quit,
             browse,
             scan_folder,
             open_source,
