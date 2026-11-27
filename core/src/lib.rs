@@ -9,6 +9,8 @@ pub mod converted;
 pub mod index;
 pub mod its;
 pub mod lzx;
+pub mod scan;
+pub mod words;
 mod zip;
 
 /// One dictionary entry.

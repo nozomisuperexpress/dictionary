@@ -25,6 +25,22 @@ impl<R: Read + Seek> Book<R> {
         }
     }
 
+    /// Which published dictionaries the file holds, where that can be told.
+    pub fn edition(&mut self) -> Option<&'static str> {
+        match self {
+            Book::Container { container, index } => {
+                if !index.as_ref().is_some_and(Index::is_bookshelf) {
+                    return None;
+                }
+                // The home page names the product.
+                let (home, _) = crate::article::load(container, "0.htm").ok()?;
+                home.contains("Bookshelf Basic version 3.0")
+                    .then_some("bookshelf-basic-3")
+            }
+            Book::Converted(book) => book.edition(),
+        }
+    }
+
     /// The page for an article, and the anchor to scroll to, if any.
     pub fn page(&mut self, target: &str) -> Result<(String, Option<String>), Error> {
         match self {

@@ -442,6 +442,17 @@ impl<R: Read + Seek> Converted<R> {
         })
     }
 
+    /// Which published dictionaries these are, from the copyright guides.
+    pub fn edition(&mut self) -> Option<&'static str> {
+        let notices: Vec<usize> = (0..self.titles.len())
+            .filter(|&a| self.kinds[a] == b'x' && self.titles[a].contains("著作権表示"))
+            .collect();
+        notices.into_iter().find_map(|article| {
+            let text = self.stored(article).ok()?;
+            (text.contains("明鏡") || text.contains("ジーニアス")).then_some("genius-meikyo")
+        })
+    }
+
     pub fn has_font(&self) -> bool {
         self.files.has("font.css")
     }

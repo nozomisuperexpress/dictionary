@@ -7,20 +7,103 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <button id="open" type="button">開く / Open…</button>
-    <input id="query" type="search" lang="ja" placeholder="検索 / Search"
-           autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search">
-    <div id="sizes" role="group" aria-label="文字の大きさ / Text size">
-      <button id="smaller" type="button" title="文字を小さく / Smaller text (Ctrl −)">A−</button>
-      <button id="larger" type="button" title="文字を大きく / Larger text (Ctrl +)">A＋</button>
-    </div>
-  </header>
-  <nav id="shelf" aria-label="Open files" hidden></nav>
-  <main>
-    <ul id="results"></ul>
-    <article id="article"></article>
-  </main>
+  <div id="screens">
+    <section id="search-screen" aria-label="検索 / Search">
+      <header>
+        <button id="search-back" type="button" class="back" hidden>‹ 戻る</button>
+        <input id="query" type="search" lang="ja" placeholder="検索 / Search" enterkeyhint="search"
+               autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="検索 / Search">
+        <button id="menu" type="button" aria-label="設定 / Settings" title="設定 / Settings">≡</button>
+      </header>
+      <div id="history-head" hidden>
+        <h2>履歴 / History</h2>
+        <button id="clear-history" type="button">消去 / Clear</button>
+      </div>
+      <div id="notice" hidden></div>
+      <ul id="results"></ul>
+    </section>
+
+    <section id="entry-screen" aria-label="記事 / Entry" hidden>
+      <header>
+        <button id="entry-back" type="button" class="back">‹ 戻る</button>
+        <h1 id="entry-word"></h1>
+        <small id="entry-reading"></small>
+      </header>
+      <nav id="tabs" aria-label="辞典 / Dictionaries"></nav>
+      <div id="page"></div>
+      <footer>
+        <button id="smaller" type="button" title="文字を小さく / Smaller text (Ctrl −)">A−</button>
+        <button id="larger" type="button" title="文字を大きく / Larger text (Ctrl +)">A＋</button>
+        <button id="game-font" type="button" aria-pressed="false" hidden>ゲーム文字</button>
+      </footer>
+      <div id="popup" role="dialog" aria-label="言葉 / Word" hidden></div>
+    </section>
+
+    <section id="settings-screen" class="plain" aria-label="設定 / Settings" hidden>
+      <header>
+        <button type="button" class="back">‹ 戻る</button>
+        <h1>設定 / Settings</h1>
+      </header>
+      <div class="body">
+        <h2>辞書フォルダ / Dictionary folder</h2>
+        <p id="folder-name"></p>
+        <div id="access" hidden>
+          <p>フォルダを読むには「すべてのファイルへのアクセス」を許可してください。<br>
+             To read a folder, allow “All files access” for this app.</p>
+          <button id="allow" type="button" class="main">アクセスを許可 / Allow access</button>
+        </div>
+        <p class="buttons">
+          <button id="choose-folder" type="button" class="main">フォルダを選ぶ / Choose</button>
+          <button id="reload-folder" type="button">再読み込み / Reload</button>
+          <button id="forget-folder" type="button">解除 / Remove</button>
+        </p>
+        <ul id="problems"></ul>
+
+        <h2>開いている辞書 / Open files</h2>
+        <ul id="open-files"></ul>
+        <p class="buttons"><button id="open" type="button">ファイルを開く / Open a file…</button></p>
+
+        <h2>画面の色 / Colours</h2>
+        <p class="buttons" id="themes" role="group" aria-label="画面の色 / Colours">
+          <button type="button" data-theme-choice="auto">端末に合わせる / Auto</button>
+          <button type="button" data-theme-choice="light">明るい / Light</button>
+          <button type="button" data-theme-choice="dark">暗い / Dark</button>
+        </p>
+
+        <h2>文字の大きさ / Text size</h2>
+        <p class="buttons">
+          <button id="settings-smaller" type="button">A−</button>
+          <output id="size-now"></output>
+          <button id="settings-larger" type="button">A＋</button>
+        </p>
+      </div>
+    </section>
+
+    <section id="browse-screen" class="plain" aria-label="フォルダ / Folders" hidden>
+      <header>
+        <button type="button" class="back">‹ 戻る</button>
+        <h1>フォルダ / Folders</h1>
+      </header>
+      <p id="browse-path"></p>
+      <p class="buttons" id="use-row" hidden>
+        <button id="use-folder" type="button" class="main">このフォルダを使う / Use this folder</button>
+        <span id="use-count"></span>
+      </p>
+      <ul id="browse-list"></ul>
+    </section>
+
+    <section id="file-screen" class="plain" aria-label="ファイルの中身 / File contents" hidden>
+      <header>
+        <button type="button" class="back">‹ 戻る</button>
+        <h1 id="file-title"></h1>
+      </header>
+      <input id="file-filter" type="search" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <ul id="file-list"></ul>
+      <div id="file-body"></div>
+    </section>
+
+    <div id="nothing" hidden><p>言葉を選んでください / Choose a word.</p></div>
+  </div>
   <p id="status" role="status"></p>
   <script src="main.js"></script>
 </body>

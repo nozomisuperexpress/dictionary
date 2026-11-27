@@ -235,6 +235,11 @@ impl Headword {
     pub(crate) fn new(word: String, keys: Vec<String>, ids: Vec<u32>) -> Self {
         Headword { word, keys, ids }
     }
+
+    /// The folded spellings a query is compared with.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.keys.iter().map(String::as_str)
+    }
 }
 
 impl Index {
@@ -273,6 +278,16 @@ impl Index {
             },
             folding: fold,
         })
+    }
+
+    /// Folds text as this dictionary's search words are folded.
+    pub(crate) fn fold_query(&self, text: &str) -> String {
+        (self.folding)(text)
+    }
+
+    /// Whether article numbers follow the Japanese Bookshelf scheme.
+    pub fn is_bookshelf(&self) -> bool {
+        matches!(self.naming, Naming::Bookshelf)
     }
 
     pub fn article(&self, id: u32) -> Option<&Article> {
@@ -417,7 +432,7 @@ pub fn search_all<'a>(indexes: &[&'a Index], query: &str, limit: usize) -> (Vec<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn wide(text: &str) -> Vec<u8> {
@@ -524,7 +539,7 @@ mod tests {
         }
     }
 
-    fn index(words: &[(&str, &[u32])]) -> Index {
+    pub(crate) fn index(words: &[(&str, &[u32])]) -> Index {
         Index {
             headwords: words
                 .iter()

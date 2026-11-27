@@ -3,8 +3,7 @@
 A small dictionary viewer for Windows and Android, built with
 [Tauri 2](https://v2.tauri.app/): Rust for lookup, plain HTML and JavaScript for
 the interface. It opens InfoTech Storage dictionaries (`.its`) and converted
-dictionaries (see below) that you supply, and searches their headwords. Until a
-file is open it shows a few made-up sample entries.
+dictionaries (see below) that you supply, and searches them all together.
 
 ## Getting a build
 
@@ -18,35 +17,54 @@ code-signed, so Windows may warn before running it.
 
 **Android (64-bit ARM):** unzip, open `dictionary.apk` on the phone, and allow
 installing from that source. Each build is signed with a new throwaway key, so
-uninstall the previous test build before installing a newer one.
+uninstall the previous test build before installing a newer one. Uninstalling
+also clears the app's settings, history and file access.
 
-## Opening files
+## Dictionaries
 
-Press **開く / Open…** and choose one or more files. Press it again to open more;
-all open dictionaries are searched together. Type a word to search, and tap the
-buttons above an article to switch between the articles for it.
+Open **≡** (settings) and choose a **dictionary folder**. Every `.its` file,
+zipped converted dictionary and extracted converted dictionary in it, or in a
+folder directly inside it, opens each time the app starts. Single files can be
+opened as well, and are remembered too.
 
-The bar under the search box lists the open files. **✕** closes one. Tapping a
-file's name shows the files inside it (also for other containers, such as `.chm`
-help files), with a **Report** button that produces a text summary of its
-structure. **検索 / Search** goes back to searching.
+On Android, reading a folder needs the **All files access** permission; the app
+asks for it and has its own folder chooser, so any folder can be used,
+including those under Download. Without the permission, single files can still be
+opened with the system's file chooser, but only until the app closes.
 
-**A−** and **A＋** change the text size, as do Ctrl with `-` / `+` / `0` and
-Ctrl with the mouse wheel. The size is remembered.
+## Using it
+
+- **Searching:** type a word. Each result has a coloured label for every
+  dictionary that has it. With nothing typed, the list shows the words looked at
+  before.
+- **Reading:** tap a result for the full article, with one tab for each
+  dictionary. On a wide window (computer only) the list stays beside it and names
+  are given in full.
+- **Looking up a word in an article:** tap it. A pop-up shows the start of its
+  entry, in the other language where there is one, with buttons to open the
+  article or search for the word.
+- **Coming back:** the app returns to the screen, search and place where it was
+  left, also after Android has closed it to free memory.
+- **Colours** are light, dark or those of the device. **A−** and **A＋** change
+  the text size, as do Ctrl with `-` / `+` / `0` and Ctrl with the mouse wheel.
+
+In settings, **中を見る / Look inside** shows the files inside a container (also
+others, such as `.chm` help files), with a **Report** button that produces a text
+summary of its structure.
 
 ### Converted dictionaries
 
 A dictionary converted to web pages (`index.html` beside a `data/` folder) opens
-from the zip of that folder, or, on a computer, by choosing `index.html` in the
-extracted folder. Its words are searched along with those of every other open
-dictionary, including idioms, derived words and compounds. Tapping its name in
-the file bar lists its guides and appendices, and **ゲーム文字 / Game font** above
-an article switches to the dictionary's own lettering if the data includes it.
-The data files are described at the top of `core/src/converted.rs`.
+from the zip of that folder or from the extracted folder. Its words are searched
+along with those of every other open dictionary, including idioms, derived words
+and compounds. **中を見る / Look inside** lists its guides and appendices, and
+**ゲーム文字 / Game font** under an article switches to the dictionary's own
+lettering if the data includes it. The data files are described at the top of
+`core/src/converted.rs`.
 
-Not supported yet: pronunciation audio, full-text search, and remembering which
-files were open. Articles that use the original program's symbol fonts may show some
-characters incorrectly.
+Not supported yet: pronunciation audio, full-text search, and furigana. Articles
+that use the original program's symbol fonts may show some characters
+incorrectly.
 
 The same report is available on the command line:
 
@@ -58,6 +76,7 @@ The same report is available on the command line:
 |---|---|
 | `core/` | Container reading, decompression and lookup. No platform dependencies. |
 | `src-tauri/` | Application shell that connects `core` to the interface. |
+| `src-tauri/plugins/storage/` | Android file access and system bar colours. |
 | `ui/` | Interface. No build step. |
 
 Tests: `cargo test --manifest-path core/Cargo.toml`
