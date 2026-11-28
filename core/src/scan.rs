@@ -4,30 +4,52 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
+use crate::mobi;
 use crate::zip::{Zip, TOO_LARGE};
 
 /// Most files that will be offered from one folder.
 const LIMIT: usize = 100;
 
-/// Whether a file of this name may be a dictionary: a container, or the zip
-/// of a converted dictionary.
+/// The endings of ebook files that may hold a dictionary.
+const EBOOKS: [&str; 4] = ["mobi", "azw", "azw3", "prc"];
+
+fn is_ebook(extension: &str) -> bool {
+    EBOOKS.iter().any(|e| extension.eq_ignore_ascii_case(e))
+}
+
+/// Whether a file of this name may be a dictionary: a container, the zip of a
+/// converted dictionary, an ebook, or JMdict or KANJIDIC2 as downloaded.
 pub fn may_be_dictionary(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(stem, extension)| {
-        !stem.is_empty()
-            && ["its", "zip"]
-                .iter()
-                .any(|e| extension.eq_ignore_ascii_case(e))
+        let known = ["its", "zip"]
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e));
+        // Packed and XML files hold all sorts of things.
+        let open = ["gz", "xml"]
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e))
+            && {
+                let stem = stem.to_ascii_lowercase();
+                stem.starts_with("jmdict") || stem.starts_with("kanjidic2")
+            };
+        !stem.is_empty() && (known || is_ebook(extension) || open)
     })
 }
 
 /// Whether a file with such a name is worth offering. Folders hold all sorts of
-/// zip files, of which only those with a converted dictionary inside count. A
-/// damaged one is offered all the same, so that opening it says what is wrong.
+/// zip files and ebooks, of which only dictionaries count. A damaged zip is
+/// offered all the same, so that opening it says what is wrong.
 fn may_hold_dictionary(path: &Path) -> bool {
-    if !path
+    let extension = path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-    {
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    if is_ebook(extension) {
+        return File::open(path)
+            .ok()
+            .is_some_and(|file| mobi::is_dictionary(BufReader::new(file)).unwrap_or(false));
+    }
+    if !extension.eq_ignore_ascii_case("zip") {
         return true;
     }
     let Ok(file) = File::open(path) else {
@@ -147,6 +169,42 @@ mod tests {
         let expected = ["cut.zip", "flat.zip", "inside.ZIP"];
         assert_eq!(names(dictionaries_in(&top).unwrap()), expected);
         assert_eq!(names(browse(&top).unwrap().1), expected);
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    #[test]
+    fn offers_ebook_and_open_dictionaries() {
+        for name in [
+            "a.mobi",
+            "b.AZW",
+            "c.azw3",
+            "JMdict_e.gz",
+            "kanjidic2.xml.gz",
+            "jmdict.xml",
+        ] {
+            assert!(may_be_dictionary(name), "{name}");
+        }
+        for name in [
+            "photos.tar.gz",
+            "settings.xml",
+            "furigana.dat",
+            "JMdict_e.gz.part",
+        ] {
+            assert!(!may_be_dictionary(name), "{name}");
+        }
+        let top = std::env::temp_dir().join(format!("dict-books-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(&top).unwrap();
+        let write = |name: &str, data: &[u8]| std::fs::write(top.join(name), data).unwrap();
+        write("words.mobi", &crate::mobi::tests::sample());
+        write("novel.mobi", b"not a dictionary");
+        write("JMdict_e.gz", b"x");
+        let found: Vec<_> = dictionaries_in(&top)
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(found, ["JMdict_e.gz", "words.mobi"]);
         std::fs::remove_dir_all(&top).unwrap();
     }
 

@@ -60,6 +60,9 @@ const settings = {
   // The dictionaries in the order chosen, and what was changed about each.
   order: [],
   marks: {},
+  // Whether readings are shown above kanji, and the font chosen for reading.
+  furigana: true,
+  font: null,
   ...load("settings", {}),
 };
 let past = load("history", []);
@@ -133,7 +136,7 @@ let size = (() => {
 // Articles set their own font sizes, so the whole page is enlarged.
 function sizeArticle(page) {
   if (!page?.documentElement) return;
-  page.documentElement.style.zoom = SIZES[size];
+  page.documentElement.style.zoom = page.documentElement.dataset.dots ? "" : SIZES[size];
   fitTouch(page);
 }
 
@@ -149,9 +152,16 @@ function fitTouch(page) {
 function applySize() {
   document.documentElement.style.setProperty("--scale", SIZES[size]);
   for (const frame of document.querySelectorAll("iframe")) sizeArticle(frame.contentDocument);
-  for (const id of ["smaller", "settings-smaller"]) byId(id).disabled = size === 0;
-  for (const id of ["larger", "settings-larger"]) byId(id).disabled = size === SIZES.length - 1;
-  byId("size-now").textContent = `${Math.round(SIZES[size] * 100)}%`;
+  const dots = inDots() ? settings.font : null;
+  for (const [ids, direction, end] of [
+    [["smaller", "settings-smaller"], -1, 0],
+    [["larger", "settings-larger"], 1, SIZES.length - 1],
+  ]) {
+    const spent = dots ? !nextDots(dots, direction) : size === end;
+    for (const id of ids) byId(id).disabled = spent;
+  }
+  byId("size-now").textContent = dots
+    ? t("dotsNow", dots.dots, dots.scale) : `${Math.round(SIZES[size] * 100)}%`;
   requestAnimationFrame(fitBadges);
 }
 
@@ -173,15 +183,15 @@ function listenForKeys(page) {
       return;
     }
     if (!event.ctrlKey && !event.metaKey) return;
-    const next = { "+": size + 1, "=": size + 1, ";": size + 1, "-": size - 1, "0": NORMAL_SIZE };
-    if (!(event.key in next)) return;
+    const step = { "+": 1, "=": 1, ";": 1, "-": -1, "0": 0 };
+    if (!(event.key in step)) return;
     event.preventDefault();
-    setSize(next[event.key]);
+    stepSize(step[event.key]);
   });
   page.addEventListener("wheel", (event) => {
     if (!event.ctrlKey) return;
     event.preventDefault();
-    setSize(size + (event.deltaY < 0 ? 1 : -1));
+    stepSize(event.deltaY < 0 ? 1 : -1);
   }, { passive: false });
 }
 
@@ -239,6 +249,10 @@ async function applyLettering(page, id) {
 // given: the colour, the badge, the name on a tab, the name in full, and the
 // edition where the dictionary states one.
 const KNOWN = {
+  // First among the English explanations of Japanese words: short and clear.
+  jmdict: [
+    ["和英", "sky", "JMdict 和英", "JMdict", "JMdict 和英辞典（EDRDG）"],
+  ],
   "genius-meikyo": [
     ["国語", "red", "明鏡 国語", "明鏡", "大修館 明鏡国語辞典"],
     ["和英", "blue", "ジーニアス和英", "ジーニアス", "大修館 ジーニアス和英 第2版", "2版"],
@@ -251,10 +265,19 @@ const KNOWN = {
     ["英和", "yellow", "研究社 英和", "研究社", "研究社 新英和中辞典 第6版", "6版"],
     ["用例", "black", "用例", "ブックシェルフ", "ブックシェルフ 用例"],
   ],
+  "progressive-ej": [
+    ["英和", "orange", "プログレ英和", "プログレ", "小学館 プログレッシブ英和中辞典"],
+  ],
+  "progressive-je": [
+    ["和英", "orange", "プログレ和英", "プログレ", "小学館 プログレッシブ和英中辞典 第3版", "3版"],
+  ],
+  kanjidic: [
+    ["漢字", "brown", "KANJIDIC 漢字", "KANJIDIC", "KANJIDIC2 漢字辞典（EDRDG）"],
+  ],
 };
 const EDITIONS = Object.keys(KNOWN);
 // For dictionaries not listed above, one colour to each file.
-const SPARE = ["purple", "teal", "orange", "brown", "sky", "pink", "lime", "indigo", "wine"];
+const SPARE = ["purple", "teal", "pink", "lime", "indigo", "wine", "orange", "brown", "sky"];
 const COLOURS = [
   "red", "wine", "pink", "orange", "yellow", "lime", "green", "teal",
   "sky", "blue", "indigo", "purple", "brown", "grey", "black",
@@ -262,8 +285,8 @@ const COLOURS = [
 
 // The order of the kinds of dictionary, for a Japanese word and for another.
 const KIND_ORDER = {
-  japanese: ["和英", "国語", "英和", "用例"],
-  other: ["英和", "和英", "国語", "用例"],
+  japanese: ["和英", "国語", "漢字", "英和", "用例"],
+  other: ["英和", "和英", "国語", "漢字", "用例"],
 };
 
 const fileAt = (source) => files.find((file) => file.source === source);
@@ -286,7 +309,8 @@ function usualLooks(target) {
   }
   const others = files.filter((file) => file.headwords !== null && !KNOWN[file.edition]);
   const at = others.findIndex((file) => file.source === source);
-  const stem = (target.label ?? "").replace(/\.[^.]*$/, "");
+  // The name a file gives itself, or else the name of the file.
+  const stem = fileAt(source)?.title ?? (target.label ?? "").replace(/\.[^.]*$/, "");
   const name = [...stem].slice(0, 8).join("") || "辞書";
   return {
     colour: at < 0 ? "grey" : SPARE[at % SPARE.length],
@@ -542,7 +566,7 @@ function render() {
 
   const searching = wide || front.screen === "search";
   byId("search-screen").hidden = !searching;
-  for (const name of ["entry", "settings", "dictionaries", "browse", "file"]) {
+  for (const name of ["entry", "settings", "dictionaries", "sources", "browse", "file"]) {
     byId(`${name}-screen`).hidden = shown?.screen !== name;
   }
   byId("nothing").hidden = !(wide && !side);
@@ -557,6 +581,7 @@ function render() {
   else entryShown = null;
   if (shown?.screen === "settings") drawSettings();
   if (shown?.screen === "dictionaries") drawDictionaries();
+  if (shown?.screen === "sources") drawSources();
   if (shown?.screen === "browse") drawBrowse(shown);
   if (shown?.screen === "file") drawFile(shown);
   else fileShown = null;
@@ -901,7 +926,7 @@ async function drawEntry(view) {
   settle(view);
   const target = currentTarget(view);
   const wide = isWide();
-  const key = JSON.stringify([view.word, view.tab, view.link, shelf, wide]);
+  const key = JSON.stringify([view.word, view.tab, view.link, shelf, wide, fontLook]);
   byId("entry-back").classList.toggle("follows", stack.indexOf(view) > 1);
   // Straight from the list, back leads to the list.
   byId("entry-back").textContent = t(stack.indexOf(view) > 1 ? "back" : "list");
@@ -945,8 +970,12 @@ async function drawEntry(view) {
       listenForKeys(inner);
       inner.addEventListener("click", (event) => tapped(event, view, target, inner));
       listenForSwipes(inner, (step) => turnTab(view, step));
-      // Lettering changes where things are, so it comes before scrolling.
+      // Lettering, the font and readings change where things are, so they come
+      // before scrolling.
       await applyLettering(inner, file.id);
+      await applyFont(inner);
+      sizeArticle(inner);
+      await showFurigana(inner);
       fitTouch(inner);
       if (reply.anchor) jumpTo(inner, reply.anchor);
       if (wanted) inner.scrollingElement.scrollTop = wanted;
@@ -1028,7 +1057,13 @@ function blockOf(node) {
 // The text around a touched character, and where the character is in it,
 // counted in whole characters. Reading aids above the text are left out.
 function textAt(page, x, y) {
-  const at = characterAt(page, x, y);
+  let at = characterAt(page, x, y);
+  // A tap on a reading is a tap on the first letter under it.
+  const above = at?.node.parentElement.closest("rt");
+  if (above) {
+    const under = above.parentElement.firstChild;
+    at = under?.nodeType === Node.TEXT_NODE ? { node: under, offset: 0 } : null;
+  }
   if (!at || !/[\p{L}\p{N}'’-]/u.test(String.fromCodePoint(at.node.data.codePointAt(at.offset)))) {
     return null;
   }
@@ -1134,7 +1169,8 @@ function searchText(word) {
   return plain || main;
 }
 
-// The beginning of an article as plain text.
+// The beginning of an article as plain text, with the stretches of it that are
+// not to be given readings.
 function openingLines(html, anchor) {
   // Event handlers in the article would never run here, but the browser objects
   // to them.
@@ -1159,20 +1195,42 @@ function openingLines(html, anchor) {
   // Parts that the article's styles set a little apart.
   const apart = /^(B|X-05|X-0D|X-13|X-1F|X-28|X-9D)$/;
   for (let node = walker.nextNode(); node && text.length < 600; node = walker.nextNode()) {
-    if (node.nodeType === Node.TEXT_NODE) text += node.data;
+    if (node.nodeType === Node.TEXT_NODE) {
+      // Marked with letters that no dictionary uses, to be found again below.
+      const plain = node.parentElement.closest("[data-plain]");
+      text += plain ? `\u0001${node.data}\u0002` : node.data;
+    }
     else if (blocks.test(node.tagName) || node.hasAttribute("b")) text += "\n";
     else if (apart.test(node.tagName)) text += " ";
   }
   const lines = text.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
-  const all = [...lines.join("\n")];
-  return all.length > 260 ? `${all.slice(0, 260).join("")}…` : all.join("");
+  const plain = [];
+  let shown = "";
+  let count = 0;
+  for (const letter of lines.join("\n")) {
+    if (letter === "\u0001") plain.push([shown.length, Infinity]);
+    else if (letter === "\u0002") {
+      if (plain.length) plain[plain.length - 1][1] = shown.length;
+    } else if (count === 260) {
+      shown += "…";
+      break;
+    } else {
+      shown += letter;
+      count += 1;
+    }
+  }
+  return { text: shown, plain };
 }
 
 async function lookUp({ text, position }) {
   const request = ++latestWord;
   let found;
+  let readings;
   try {
-    found = await invoke("word_at", { text, position, hidden: switchedOff() });
+    [found, readings] = await Promise.all([
+      invoke("word_at", { text, position, hidden: switchedOff() }),
+      furiganaFor([text]),
+    ]);
   } catch (error) {
     status.textContent = explain(error);
     return;
@@ -1181,10 +1239,18 @@ async function lookUp({ text, position }) {
   const characters = [...text];
   // Longer stretches of text come first, and keep their places.
   const surfaces = new Map();
+  // How each is read in the text that was tapped.
+  const spoken = new Map();
   const entries = found.flatMap((word) => word.items.map((item) => {
     const entry = keep(item);
     if (!surfaces.has(entry.word)) {
       surfaces.set(entry.word, characters.slice(word.start, word.end).join(""));
+      if (readings) {
+        // Places in readings are counted as JavaScript counts.
+        const place = (n) => characters.slice(0, n).join("").length;
+        spoken.set(entry.word,
+          readingIn(text, readings[0], place(word.start), place(word.end)));
+      }
     }
     return entry;
   }));
@@ -1195,7 +1261,11 @@ async function lookUp({ text, position }) {
   // are most likely the ones meant.
   const order = [...new Set(surfaces.values())];
   const choices = (plain.length ? plain : words)
-    .map((entry) => ({ entry, surface: surfaces.get(entry.word) ?? entry.word }))
+    .map((entry) => ({
+      entry,
+      surface: surfaces.get(entry.word) ?? entry.word,
+      said: spoken.get(entry.word),
+    }))
     .sort((a, b) => order.indexOf(a.surface) - order.indexOf(b.surface)
       || b.entry.targets.length - a.entry.targets.length)
     .slice(0, 8);
@@ -1223,6 +1293,7 @@ function showPopup(choices) {
   close.setAttribute("aria-label", t("close"));
   const head = element("div", undefined, "top");
   head.append(heading, close);
+  const line = element("div");
   const words = element("div", undefined, "row words");
   const sources = element("div", undefined, "row sources");
   const meaning = element("div", t("loading"), "meaning");
@@ -1249,20 +1320,30 @@ function showPopup(choices) {
     const target = targets[shown];
     const file = fileAt(target.source);
     meaning.classList.add("waiting");
-    const say = (text) => {
+    const say = async (text, plain = []) => {
       if (request !== latestWord) return;
       meaning.textContent = text;
       meaning.scrollTop = 0;
       meaning.classList.remove("waiting");
+      if (!settings.furigana) return;
+      const found = await furiganaFor([text]);
+      if (!found || request !== latestWord) return;
+      const wanted = found[0].filter((ruby) => !plain.some(
+        ([from, to]) => ruby.start < to && ruby.start + ruby.length > from));
+      meaning.replaceChildren(...withReadings(text, wanted));
     };
     invoke("read_article", { source: file?.id ?? 0, target: target.file })
-      .then((reply) => say(openingLines(reply.html, reply.anchor)))
+      .then((reply) => {
+        const { text, plain } = openingLines(reply.html, reply.anchor);
+        return say(text, plain);
+      })
       .catch((error) => say(explain(error)));
   };
 
   const pickWord = (index) => {
     chosen = index;
-    const { entry, surface } = choices[index];
+    const { entry, surface, said } = choices[index];
+    drawReading(line, said);
     // The dictionaries that explain the word in the other language come first.
     targets = wantedTargets(entry.targets, surface);
     if (!targets.length) targets = arrange(entry.targets, surface);
@@ -1309,7 +1390,9 @@ function showPopup(choices) {
     if (at >= 0 && at < firsts.length) pickSource(at);
   });
 
-  popup.replaceChildren(head, words, sources, meaning, actions);
+  // The line keeps its place for every word, so that nothing below it moves.
+  line.hidden = !choices.some((choice) => choice.said);
+  popup.replaceChildren(head, line, words, sources, meaning, actions);
   popup.hidden = false;
   pickWord(0);
 }
@@ -1398,6 +1481,8 @@ async function reloadFolder() {
   await whileOpening(async () => {
     for (const source of [...fromFolder]) await close(source);
     await openFolder();
+    noticeText = null;
+    await lookForData();
   });
 }
 
@@ -1523,6 +1608,9 @@ function drawSettings() {
     list.append(item);
   }
   if (!files.length) list.append(element("li", t("none")));
+  drawDownloads();
+  drawFonts();
+  listFonts(false);
 }
 
 // Every open dictionary once, those of one kind in the order chosen.
@@ -1946,7 +2034,7 @@ async function showReport(id) {
 function restored(saved) {
   const views = [];
   for (const view of saved?.stack ?? []) {
-    if (["search", "settings", "dictionaries"].includes(view.screen)) views.push(view);
+    if (["search", "settings", "dictionaries", "sources"].includes(view.screen)) views.push(view);
     else if (view.screen === "entry") {
       const open = (list) => (list ?? []).filter((target) => fileAt(target.source));
       const all = open(view.all ?? view.targets);
@@ -1969,12 +2057,14 @@ async function start() {
   const first = saved?.stack?.[0];
   if (first?.screen === "search") stack = [{ ...first }];
   applyLanguage();
+  startFonts();
   applySize();
   applyTheme();
   await refreshAccess();
   await whileOpening(async () => {
     for (const source of settings.files) await openOne(source);
     await openFolder();
+    await lookForData();
   });
   const views = touched ? null : restored(saved);
   restoring = false;
@@ -2022,6 +2112,11 @@ byId("menu").addEventListener("click", openMenu);
 menuCover.addEventListener("click", dismissOverlay);
 byId("menu-settings").addEventListener("click", toSettings);
 byId("menu-dictionaries").addEventListener("click", toDictionaries);
+byId("menu-sources").addEventListener("click", () => {
+  if (inFront().screen === "sources") dismissOverlay();
+  else push({ screen: "sources" });
+});
+byId("furigana-toggle").addEventListener("click", toggleFurigana);
 byId("menu-quit").addEventListener("click", quit);
 byId("to-dictionaries").addEventListener("click", toDictionaries);
 for (const choice of byId("languages").children) {
@@ -2029,6 +2124,7 @@ for (const choice of byId("languages").children) {
     settings.language = choice.dataset.languageChoice;
     store("settings", settings);
     applyLanguage();
+    applySize();
     // Everything drawn by now is in the other language.
     shelf += 1;
     status.textContent = "";
@@ -2065,19 +2161,19 @@ for (const choice of byId("themes").children) {
 }
 systemDark.addEventListener("change", applyTheme);
 for (const id of ["smaller", "settings-smaller"]) {
-  byId(id).addEventListener("click", () => setSize(size - 1));
+  byId(id).addEventListener("click", () => stepSize(-1));
 }
 for (const id of ["larger", "settings-larger"]) {
-  byId(id).addEventListener("click", () => setSize(size + 1));
+  byId(id).addEventListener("click", () => stepSize(1));
 }
 byId("game-font").addEventListener("click", () => {
   gameFont = !gameFont;
   byId("game-font").setAttribute("aria-pressed", gameFont);
   store("gameFont", gameFont ? 1 : 0);
-  const frame = pageBox.querySelector("iframe");
-  const view = entryShown?.view;
-  const file = view && fileAt(currentTarget(view).source);
-  if (frame && file) applyLettering(frame.contentDocument, file.id);
+  // The article is drawn afresh, as the chosen font and the file's own
+  // lettering take each other's place.
+  entryShown = null;
+  render();
 });
 listenForKeys(window);
 // The back button on the side of a mouse.
@@ -2096,7 +2192,11 @@ document.addEventListener("visibilitychange", async () => {
   const had = access.granted;
   await refreshAccess();
   if (!had && access.granted) await reloadFolder();
-  else render();
+  else {
+    // Files may have been put in the folder or taken out meanwhile.
+    await lookForData();
+    render();
+  }
 });
 window.addEventListener("pagehide", saveNow);
 window.addEventListener("resize", () => {

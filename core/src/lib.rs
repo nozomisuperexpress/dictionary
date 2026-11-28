@@ -6,9 +6,14 @@
 pub mod article;
 pub mod book;
 pub mod converted;
+pub mod furigana;
 pub mod index;
 pub mod its;
+pub mod kanji;
 pub mod lzx;
+pub mod mobi;
+pub mod open;
+pub mod pixelfont;
 pub mod scan;
 pub mod words;
 mod zip;
@@ -78,10 +83,11 @@ fn fold_char(c: char) -> char {
         '\u{30A1}'..='\u{30F6}' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
         _ => c,
     };
-    c.to_ascii_lowercase()
+    kanji::modern(c).to_ascii_lowercase()
 }
 
-/// Folds width, ASCII case and kana type so that typed text matches headwords.
+/// Folds width, ASCII case, kana type and old kanji forms so that typed text
+/// matches headwords.
 pub fn fold(text: &str) -> String {
     text.trim().chars().map(fold_char).collect()
 }
@@ -147,7 +153,11 @@ pub fn loose_fold(text: &str) -> String {
         .flat_map(char::to_lowercase)
         // Lowercasing can add a combining dot.
         .filter(|c| c.is_alphanumeric() && !matches!(c, '\u{0300}'..='\u{036F}'))
-        .map(|c| replace_from(c, ACCENTED, PLAIN).unwrap_or(c))
+        .map(|c| match c {
+            // Only Latin letters have accents; the rest need no search.
+            '\u{E0}'..='\u{1EFF}' => replace_from(c, ACCENTED, PLAIN).unwrap_or(c),
+            _ => c,
+        })
         .collect()
 }
 

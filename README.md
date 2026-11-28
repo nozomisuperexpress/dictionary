@@ -1,9 +1,11 @@
 # dictionary
 
-A small dictionary viewer for Windows and Android, built with
+A small dictionary viewer for Windows and Android, made for reading Japanese
+dictionaries as someone learning Japanese. Built with
 [Tauri 2](https://v2.tauri.app/): Rust for lookup, plain HTML and JavaScript for
-the interface. It opens InfoTech Storage dictionaries (`.its`) and converted
-dictionaries (see below) that you supply, and searches them all together.
+the interface. It opens the dictionaries you supply (InfoTech Storage `.its`
+files, converted dictionaries, Mobipocket dictionary ebooks without DRM, JMdict
+and KANJIDIC2) and searches them all together.
 
 ## Getting a build
 
@@ -22,10 +24,33 @@ also clears the app's settings, history and file access.
 
 ## Dictionaries
 
-Choose **≡ → 設定 / Settings** and then a **dictionary folder**. Every `.its`
-file, zipped converted dictionary and extracted converted dictionary in it, or
-in a folder directly inside it, opens each time the app starts. Other zip files
-there are ignored. Single files can be opened as well, and are remembered too.
+Choose **≡ → 設定 / Settings** and then a **dictionary folder**. Every
+dictionary in it, or in a folder directly inside it, opens each time the app
+starts:
+
+- `.its` files;
+- converted dictionaries, zipped or extracted;
+- `.mobi`, `.azw`, `.azw3` and `.prc` ebooks that are dictionaries and have no
+  DRM (tried with the Shogakukan Progressive English-Japanese and
+  Japanese-English dictionaries);
+- `JMdict…` and `kanjidic2…` files ending in `.gz` or `.xml`.
+
+Other zip files and ebooks there are ignored. Single files can be opened as
+well, and are remembered too.
+
+## Learning data
+
+Under **学習用データ / Learning data** in the settings, three things can be
+downloaded into the dictionary folder. Only this uses the internet.
+
+| What | Download | From |
+|---|---|---|
+| JMdict, Japanese–English | about 10.6 MB | EDRDG |
+| KANJIDIC2, kanji | about 1.5 MB | EDRDG |
+| Furigana dictionary (kept as `furigana.dat`, about 17 MB) | about 13 MB | IPADIC, from [lindera/mecab-ipadic](https://github.com/lindera/mecab-ipadic) |
+
+**更新 / Update** fetches a newer copy. Sources and licences are listed under
+**≡ → 出典とライセンス / Sources and licences**.
 
 **≡ → 辞書の順番と表示 / Dictionaries** switches dictionaries on and off, changes
 their order, and changes the name, edition and colour on each one's badge.
@@ -48,7 +73,19 @@ opened with the system's file chooser, but only until the app closes.
   and names are given in full.
 - **Looking up a word in an article:** tap it. A pop-up shows the start of its
   entry, in the other language where there is one, with buttons to open the
-  article or search for the word.
+  article or search for the word, and how the word is read where you tapped.
+- **Furigana:** the **ふりがな / Furigana** button under an article puts readings
+  above kanji. They are estimates: black means high confidence, brown medium,
+  and red with **？** low. The pop-up also lists other readings of the word. A
+  mark is the program's own measure of its doubt, not a promise; a reading
+  marked high can still be wrong. Readings a dictionary states itself are not
+  guessed again.
+- **Fonts:** under **文字の形 / Font** in the settings, choose any font on the
+  computer or phone, or one placed in the dictionary folder (`.ttf`, `.ttc`,
+  `.otf`; on a phone this is how to add MS Gothic or MS Mincho). A font that
+  carries bitmap letters can be shown in **ドット / Dots**: sharp pixels, as on
+  old handheld computers, with a choice of dot size and enlargement. Other fonts
+  are shown smoothed.
 - **Coming back:** the app returns to the screen, search and place where it was
   left, also after Android has closed it to free memory.
 - **Settings:** the interface is in Japanese or English. Colours are light, dark
@@ -70,9 +107,8 @@ and compounds. **中を見る / Look inside** lists its guides and appendices, a
 lettering if the data includes it. The data files are described at the top of
 `core/src/converted.rs`.
 
-Not supported yet: pronunciation audio, full-text search, and furigana. Articles
-that use the original program's symbol fonts may show some characters
-incorrectly.
+Not supported yet: pronunciation audio and full-text search. Articles that use
+the original program's symbol fonts may show some characters incorrectly.
 
 The same report is available on the command line:
 

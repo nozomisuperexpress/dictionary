@@ -55,6 +55,8 @@ enum Naming {
     /// A converted dictionary: a kind letter for each article, which is
     /// numbered above the given count of low bits.
     Kinds(Vec<u8>, u32),
+    /// A file that holds one dictionary.
+    One(&'static str),
 }
 
 /// Big-endian base-128 number, as used by container directories.
@@ -258,6 +260,21 @@ impl Index {
         }
     }
 
+    /// The index of a file holding one dictionary, with headwords whose keys
+    /// are folded loosely.
+    pub(crate) fn single(
+        headwords: Vec<Headword>,
+        articles: HashMap<u32, Article>,
+        name: &'static str,
+    ) -> Self {
+        Index {
+            headwords,
+            articles,
+            naming: Naming::One(name),
+            folding: loose_fold,
+        }
+    }
+
     /// Whether a container has the two indexes this module reads.
     pub fn present<R: Read + Seek>(file: &ItsFile<R>) -> bool {
         file.find(HEADWORDS).is_some() && file.find(CATALOG).is_some()
@@ -299,6 +316,7 @@ impl Index {
     pub fn dictionary_name(&self, id: u32) -> &'static str {
         match &self.naming {
             Naming::Unknown => "",
+            Naming::One(name) => name,
             Naming::Bookshelf => match id / 1_000_000 {
                 11 => "英和",
                 12 => "和英",
@@ -385,6 +403,36 @@ pub struct Row<'a> {
     pub targets: Vec<(usize, u32)>,
 }
 
+/// Does the same work on every index, side by side, and returns the results in
+/// the order of the indexes.
+pub(crate) fn each<'a, T: Send>(
+    indexes: &[&'a Index],
+    work: impl Fn(usize, &'a Index) -> T + Sync,
+) -> Vec<T> {
+    if indexes.len() < 2 {
+        return indexes
+            .iter()
+            .enumerate()
+            .map(|(n, i)| work(n, i))
+            .collect();
+    }
+    std::thread::scope(|scope| {
+        let work = &work;
+        let running: Vec<_> = indexes
+            .iter()
+            .enumerate()
+            .map(|(n, &index)| scope.spawn(move || work(n, index)))
+            .collect();
+        running
+            .into_iter()
+            .map(|thread| match thread.join() {
+                Ok(done) => done,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    })
+}
+
 /// Searches several dictionaries at once. A headword that more than one of
 /// them has becomes one row. Exact matches from all of them come first, then
 /// prefixes, then substrings; within each group the dictionaries take turns,
@@ -401,18 +449,18 @@ pub fn search_wanted<'a>(
     indexes: &[&'a Index],
     query: &str,
     limit: usize,
-    wanted: &dyn Fn(usize, u32) -> bool,
+    wanted: &(dyn Fn(usize, u32) -> bool + Sync),
 ) -> (Vec<Row<'a>>, usize) {
     let mut total = 0;
-    let found: Vec<[Vec<usize>; 3]> = indexes
-        .iter()
-        .enumerate()
-        .map(|(which, index)| {
-            let (groups, count) = index.matches(query, limit, &|id| wanted(which, id));
-            total += count;
-            groups
-        })
-        .collect();
+    let found: Vec<[Vec<usize>; 3]> = each(indexes, |which, index| {
+        index.matches(query, limit, &|id| wanted(which, id))
+    })
+    .into_iter()
+    .map(|(groups, count)| {
+        total += count;
+        groups
+    })
+    .collect();
 
     let mut rows: Vec<Row<'a>> = Vec::new();
     let mut row_of: HashMap<&str, usize> = HashMap::new();
@@ -459,11 +507,13 @@ pub fn search_wanted<'a>(
     // A dictionary may have a listed word further down than its share reached.
     if indexes.len() > 1 {
         let listed: HashSet<&str> = rows.iter().map(|row| row.word).collect();
-        for (which, index) in indexes.iter().enumerate() {
-            for headword in &index.headwords {
-                if listed.contains(headword.word.as_str()) {
-                    add(&mut rows, which, headword);
-                }
+        let further = each(indexes, |_, index| {
+            let same = |h: &&Headword| listed.contains(h.word.as_str());
+            index.headwords.iter().filter(same).collect::<Vec<_>>()
+        });
+        for (which, headwords) in further.into_iter().enumerate() {
+            for headword in headwords {
+                add(&mut rows, which, headword);
             }
         }
     }

@@ -304,6 +304,8 @@ footer button { min-width: 64px; }
 
 #game-font { margin-left: auto; }
 
+#furigana-toggle { white-space: nowrap; }
+
 /* ---- The pop-up for a tapped word --------------------------------------- */
 
 /* One height whatever it holds, so that nothing moves under the finger. */
@@ -444,6 +446,83 @@ footer button { min-width: 64px; }
 }
 
 #file-body > button, #file-body select { align-self: flex-start; margin-top: 8px; }
+
+/* ---- Readings, and how sure they are ------------------------------------- */
+
+:root { --sure-medium: #8a5000; --sure-low: #c4000c; }
+
+:root[data-theme="dark"] { --sure-medium: #ffbc5c; --sure-low: #ff7b7b; }
+
+footer { flex-wrap: wrap; align-items: center; }
+
+#legend { display: flex; gap: 8px; font-size: 0.8125rem; font-weight: 700; }
+
+#legend .medium, #popup .in-text.medium .sure, #popup .in-text.medium b { color: var(--sure-medium); }
+
+#legend .low, #popup .in-text.low .sure, #popup .in-text.low b { color: var(--sure-low); }
+
+#popup .in-text {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+  min-height: 1.75rem;
+  line-height: 1.4;
+}
+
+#popup .in-text b { font-size: 1.25rem; }
+
+#popup .in-text .label, #popup .in-text .others { font-size: 0.875rem; color: var(--soft); }
+
+#popup .in-text .sure { font-size: 0.875rem; font-weight: 700; }
+
+#popup .meaning rt { font-size: 0.6em; line-height: 1.15; text-underline-offset: 0.2em; user-select: none; }
+
+#popup .meaning ruby.medium rt { color: var(--sure-medium); text-decoration: underline dotted; }
+
+#popup .meaning ruby.low rt { color: var(--sure-low); text-decoration: underline wavy; }
+
+#popup .meaning ruby.low rt::after { content: "？"; }
+
+/* ---- Downloads, fonts and sources ---------------------------------------- */
+
+#data-list li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+
+#data-list p { margin: 4px 0; font-size: 0.9375rem; }
+
+#data-list .state { color: var(--soft); overflow-wrap: anywhere; }
+
+select {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px 8px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+#font-family { flex: 1 1 12em; min-width: 0; }
+
+#font-listing:empty { display: none; }
+
+#font-sample {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: calc(1.125rem * var(--scale) / min(var(--scale), 1.5));
+  overflow-wrap: anywhere;
+}
+
+#sources-list ul { margin: 8px 0; }
+
+#sources-list li { margin: 8px 0; }
+
+#sources-list .address { display: block; color: var(--accent); overflow-wrap: anywhere; user-select: text; }
+
+#sources-list pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; }
 
 /* ---- The menu ------------------------------------------------------------ */
 

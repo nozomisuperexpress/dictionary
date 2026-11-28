@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::index::{Index, Row};
+use crate::index::{each, Index, Row};
 
 /// Longest stretch of Japanese text tried as one word.
 const LONGEST: usize = 16;
@@ -418,7 +418,7 @@ pub fn word_at_wanted<'a>(
     indexes: &[&'a Index],
     text: &str,
     at: usize,
-    wanted_article: &dyn Fn(usize, u32) -> bool,
+    wanted_article: &(dyn Fn(usize, u32) -> bool + Sync),
 ) -> Vec<Found<'a>> {
     let text: Vec<char> = text.chars().collect();
     let Some(&chosen) = text.get(at) else {
@@ -438,7 +438,9 @@ pub fn word_at_wanted<'a>(
     // For each stretch that is a word: the best number of endings undone, and
     // where the headwords are.
     let mut hits: HashMap<usize, (usize, Vec<(usize, usize)>)> = HashMap::new();
-    for (which, index) in indexes.iter().enumerate() {
+    let matched = each(indexes, |which, index| {
+        // For each matching headword: the stretch, endings undone, position.
+        let mut matched: Vec<(usize, usize, usize)> = Vec::new();
         // Many stretches share forms; the headwords are gone through once.
         let mut wanted: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
         for (number, stretch) in stretches.iter().enumerate() {
@@ -458,12 +460,18 @@ pub fn word_at_wanted<'a>(
                     continue;
                 }
                 for &(number, depth) in places {
-                    let hit = hits.entry(number).or_insert((depth, Vec::new()));
-                    hit.0 = hit.0.min(depth);
-                    if !hit.1.contains(&(which, position)) {
-                        hit.1.push((which, position));
-                    }
+                    matched.push((number, depth, position));
                 }
+            }
+        }
+        matched
+    });
+    for (which, matched) in matched.into_iter().enumerate() {
+        for (number, depth, position) in matched {
+            let hit = hits.entry(number).or_insert((depth, Vec::new()));
+            hit.0 = hit.0.min(depth);
+            if !hit.1.contains(&(which, position)) {
+                hit.1.push((which, position));
             }
         }
     }

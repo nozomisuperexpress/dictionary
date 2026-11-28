@@ -1,6 +1,6 @@
 [package]
 name = "dictionary"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 publish = false
 
@@ -18,6 +18,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-storage = { path = "plugins/storage" }
+# Fetches the open dictionaries and the furigana words. Rustls, so that
+# nothing of the system's is needed on any platform.
+ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [profile.release]
 strip = true

@@ -1,3 +1,5 @@
+mod extras;
+
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -41,9 +43,12 @@ impl Loaded {
                 (files.count(), None, false)
             }
             Book::Converted(book) => (0, Some(book.articles()), book.has_font()),
+            Book::Mobi(book) => (0, Some(book.articles()), false),
+            Book::Open(book) => (0, Some(book.articles()), false),
         };
         Summary {
             id: self.id,
+            title: self.book.title().map(str::to_string),
             name: self.name.clone(),
             source: self.source.clone(),
             edition: self.edition,
@@ -95,6 +100,8 @@ impl Library {
 struct Summary {
     id: u32,
     name: String,
+    /// The name the file gives itself, if it does.
+    title: Option<String>,
     /// The path or address it was opened from, which stays the same from one
     /// run to the next.
     source: String,
@@ -606,6 +613,8 @@ async fn list_files(
                     add(title, 0, false, Some(article));
                 }
             }
+            // These hold nothing but their articles.
+            Book::Mobi(_) | Book::Open(_) => {}
         }
         Ok(listing)
     })
@@ -633,7 +642,7 @@ async fn read_file(
 async fn report(source: u32, library: State<'_, Library>) -> Result<String, String> {
     library.with_file(source, |loaded| match &mut loaded.book {
         Book::Container { container, .. } => Ok(container.report()),
-        Book::Converted(_) => Err("There is no report for this kind of file.".into()),
+        _ => Err("There is no report for this kind of file.".into()),
     })
 }
 
@@ -642,7 +651,7 @@ async fn report(source: u32, library: State<'_, Library>) -> Result<String, Stri
 async fn font(source: u32, library: State<'_, Library>) -> Result<String, String> {
     library.with_file(source, |loaded| match &mut loaded.book {
         Book::Converted(book) => book.font().map_err(|error| error.to_string()),
-        Book::Container { .. } => Err("This file has no lettering of its own.".into()),
+        _ => Err("This file has no lettering of its own.".into()),
     })
 }
 
@@ -653,6 +662,9 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_storage::init())
         .manage(Library::default())
+        .manage(extras::Downloads::default())
+        .manage(extras::Reader::default())
+        .manage(extras::Fonts::default())
         .invoke_handler(tauri::generate_handler![
             pick_files,
             pick_folder,
@@ -670,7 +682,15 @@ pub fn run() {
             list_files,
             read_file,
             report,
-            font
+            font,
+            extras::download,
+            extras::download_progress,
+            extras::data_status,
+            extras::furigana,
+            extras::furigana_notice,
+            extras::installed_fonts,
+            extras::font_data,
+            extras::pixel_face
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

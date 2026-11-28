@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Dictionary</title>
   <link rel="stylesheet" href="style.css">
+  <style id="reading-style"></style>
 </head>
 <body>
   <div id="screens">
@@ -34,6 +35,8 @@
       <footer>
         <button id="smaller" type="button" data-t-label="smaller">A−</button>
         <button id="larger" type="button" data-t-label="larger">A＋</button>
+        <button id="furigana-toggle" type="button" data-t="furigana" aria-pressed="false"></button>
+        <span id="legend" data-t-label="legend" hidden><span class="high" data-t="high"></span><span class="medium" data-t="medium"></span><span class="low" data-t="low"></span></span>
         <button id="game-font" type="button" data-t="gameFont" aria-pressed="false" hidden></button>
       </footer>
       <div id="popup" role="dialog" data-t-label="word" hidden></div>
@@ -62,6 +65,11 @@
           <button id="to-dictionaries" type="button" class="main" data-t="dictionaries"></button>
         </p>
 
+        <h2 id="data-head" data-t="learningData"></h2>
+        <p data-t="dataHelp"></p>
+        <p id="data-needs-folder" data-t="needFolder" hidden></p>
+        <ul id="data-list"></ul>
+
         <h2 data-t="openFiles"></h2>
         <ul id="open-files"></ul>
         <p class="buttons"><button id="open" type="button" data-t="openFileMore"></button></p>
@@ -85,6 +93,26 @@
           <output id="size-now"></output>
           <button id="settings-larger" type="button">A＋</button>
         </p>
+
+        <h2 data-t="font"></h2>
+        <p data-t="fontHelp"></p>
+        <p class="buttons">
+          <select id="font-family" data-t-label="font"></select>
+          <button id="font-refresh" type="button" data-t="refreshFonts"></button>
+        </p>
+        <p id="font-listing"></p>
+        <div id="font-options" hidden>
+          <p class="buttons" id="font-modes" role="group">
+            <button type="button" data-mode="smooth" data-t="smooth"></button>
+            <button type="button" data-mode="dots" data-t="dotsMode"></button>
+          </p>
+          <p id="no-dots" data-t="noDots"></p>
+          <p class="buttons" id="dot-controls">
+            <label><span data-t="dotsChoice"></span> <select id="font-dots"></select></label>
+            <label><span data-t="enlarge"></span> <select id="font-scale"></select></label>
+          </p>
+        </div>
+        <p id="font-sample">日本語の辞書で勉強する　貝殻・憂鬱　ABC abc 123</p>
       </div>
     </section>
 
@@ -97,6 +125,14 @@
         <p data-t="dictionariesHelp"></p>
         <div id="dictionary-list"></div>
       </div>
+    </section>
+
+    <section id="sources-screen" class="plain" data-t-label="sources" hidden>
+      <header>
+        <button type="button" class="back" data-t="back"></button>
+        <h1 data-t="sources"></h1>
+      </header>
+      <div class="body" id="sources-list"></div>
     </section>
 
     <section id="browse-screen" class="plain" data-t-label="folders" hidden>
@@ -129,9 +165,13 @@
   <nav id="menu-list" data-t-label="menu" hidden>
     <button id="menu-dictionaries" type="button" data-t="dictionaries"></button>
     <button id="menu-settings" type="button" data-t="settings"></button>
+    <button id="menu-sources" type="button" data-t="sources"></button>
     <button id="menu-quit" type="button" data-t="quit"></button>
   </nav>
   <script src="text.js"></script>
+  <script src="furigana.js"></script>
+  <script src="downloads.js"></script>
+  <script src="fonts.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

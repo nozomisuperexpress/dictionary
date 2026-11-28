@@ -153,6 +153,53 @@ pub(crate) fn crc32(data: &[u8]) -> u32 {
     })
 }
 
+// ---- Gzip (RFC 1952) -----------------------------------------------------
+
+/// Largest size a compressed download may expand to.
+const GZIP_LIMIT: usize = 400 << 20;
+
+/// Whether data starts as a gzip file does.
+pub(crate) fn is_gzip(data: &[u8]) -> bool {
+    data.starts_with(&[0x1F, 0x8B])
+}
+
+/// Expands a gzip file of one member. With `check`, the contents are compared
+/// with the stored checksum, which takes a while for a large file.
+pub(crate) fn gunzip(data: &[u8], check: bool) -> Result<Vec<u8>, Error> {
+    let damaged = || Error("The compressed file is damaged or incomplete.".to_string());
+    if data.len() < 18 || !is_gzip(data) || data[2] != 8 {
+        return Err(damaged());
+    }
+    let flags = data[3];
+    let mut at = 10;
+    if flags & 4 != 0 {
+        let length = data.get(at..at + 2).ok_or_else(damaged)?;
+        at += 2 + usize::from(u16_at(length, 0));
+    }
+    // The original name, and a comment.
+    for flag in [8, 16] {
+        if flags & flag != 0 {
+            let rest = data.get(at..).ok_or_else(damaged)?;
+            at += rest.iter().position(|&b| b == 0).ok_or_else(damaged)? + 1;
+        }
+    }
+    if flags & 2 != 0 {
+        at += 2;
+    }
+    let end = data.len() - 8;
+    let packed = data.get(at..end).ok_or_else(damaged)?;
+    let length = u32_at(data, end + 4) as usize;
+    // Deflate cannot pack more tightly than about a thousand to one.
+    if length > GZIP_LIMIT || length / 1100 > packed.len() {
+        return Err(damaged());
+    }
+    let out = inflate(packed, length)?;
+    if out.len() != length || (check && crc32(&out) != u32_at(data, end)) {
+        return Err(damaged());
+    }
+    Ok(out)
+}
+
 // ---- Deflate (RFC 1951) --------------------------------------------------
 
 /// Longest code deflate allows.
@@ -160,42 +207,65 @@ const LONGEST: usize = 15;
 
 struct Bits<'a> {
     data: &'a [u8],
+    /// The next byte not yet taken into `held`.
     at: usize,
-    held: u32,
+    held: u64,
     count: u32,
 }
 
 impl Bits<'_> {
-    fn bit(&mut self) -> Result<u32, Error> {
-        if self.count == 0 {
+    /// Takes in as many whole bytes as fit.
+    fn fill(&mut self) {
+        while self.count <= 56 {
             let Some(&byte) = self.data.get(self.at) else {
-                return fail("Compressed data ends too early.");
+                return;
             };
+            self.held |= u64::from(byte) << self.count;
             self.at += 1;
-            self.held = u32::from(byte);
-            self.count = 8;
+            self.count += 8;
         }
-        let bit = self.held & 1;
-        self.held >>= 1;
-        self.count -= 1;
-        Ok(bit)
+    }
+
+    /// Drops bits that have been looked at.
+    fn skip(&mut self, bits: u32) {
+        self.held >>= bits;
+        self.count -= bits;
     }
 
     /// Low bit first.
     fn number(&mut self, bits: u32) -> Result<u32, Error> {
-        let mut value = 0;
-        for i in 0..bits {
-            value |= self.bit()? << i;
+        if self.count < bits {
+            self.fill();
+            if self.count < bits {
+                return fail("Compressed data ends too early.");
+            }
         }
+        let value = (self.held & ((1 << bits) - 1)) as u32;
+        self.skip(bits);
         Ok(value)
     }
+
+    /// Goes on to the next byte boundary and returns where that is.
+    fn align(&mut self) -> usize {
+        let here = self.at - (self.count / 8) as usize;
+        self.held = 0;
+        self.count = 0;
+        self.at = here;
+        here
+    }
 }
+
+/// Codes no longer than this are decoded by looking them up.
+const FAST: usize = 10;
 
 /// A canonical Huffman code: how many symbols have each length, and the
 /// symbols in code order.
 struct Huffman {
     counts: [u16; LONGEST + 1],
     symbols: Vec<u16>,
+    /// By the next bits of the data: a symbol and the length of its code, or
+    /// zero where the code is longer.
+    table: Vec<u16>,
 }
 
 impl Huffman {
@@ -223,13 +293,42 @@ impl Huffman {
                 next[usize::from(length)] += 1;
             }
         }
-        Ok(Huffman { counts, symbols })
+        let mut table = vec![0u16; 1 << FAST];
+        let (mut code, mut index) = (0u32, 0usize);
+        for (length, &count) in counts.iter().enumerate().take(FAST + 1).skip(1) {
+            for _ in 0..count {
+                // Codes are stored with their first bit lowest.
+                let reversed = (code.reverse_bits() >> (32 - length)) as usize;
+                let entry = symbols[index] << 4 | length as u16;
+                for slot in (reversed..1 << FAST).step_by(1 << length) {
+                    table[slot] = entry;
+                }
+                code += 1;
+                index += 1;
+            }
+            code <<= 1;
+        }
+        Ok(Huffman {
+            counts,
+            symbols,
+            table,
+        })
     }
 
     fn read(&self, bits: &mut Bits) -> Result<u16, Error> {
+        if bits.count < LONGEST as u32 {
+            bits.fill();
+        }
+        let entry = self.table[(bits.held & ((1 << FAST) - 1)) as usize];
+        let length = u32::from(entry & 15);
+        if length != 0 && length <= bits.count {
+            bits.skip(length);
+            return Ok(entry >> 4);
+        }
+        // A long code, taken a bit at a time.
         let (mut code, mut first, mut index) = (0u32, 0u32, 0u32);
         for &count in &self.counts[1..] {
-            code |= bits.bit()?;
+            code |= bits.number(1)?;
             let count = u32::from(count);
             if code - first < count {
                 return Ok(self.symbols[(index + code - first) as usize]);
@@ -315,19 +414,19 @@ pub(crate) fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     };
     let mut out: Vec<u8> = Vec::with_capacity(limit);
     loop {
-        let last = bits.bit()? == 1;
+        let last = bits.number(1)? == 1;
         match bits.number(2)? {
             0 => {
                 // Stored: starts on a byte boundary.
-                bits.count = 0;
-                let Some(header) = data.get(bits.at..bits.at + 4) else {
+                let here = bits.align();
+                let Some(header) = data.get(here..here + 4) else {
                     return fail("Compressed data ends too early.");
                 };
                 let length = u16_at(header, 0);
                 if length != !u16_at(header, 2) {
                     return fail("Compressed data is damaged.");
                 }
-                let start = bits.at + 4;
+                let start = here + 4;
                 let Some(block) = data.get(start..start + usize::from(length)) else {
                     return fail("Compressed data ends too early.");
                 };
@@ -370,10 +469,14 @@ pub(crate) fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
                     if distance > out.len() || out.len() + length > limit {
                         return fail("Compressed data is damaged.");
                     }
-                    // The source may overlap what is being written.
                     let from = out.len() - distance;
-                    for at in from..from + length {
-                        out.push(out[at]);
+                    if distance >= length {
+                        out.extend_from_within(from..from + length);
+                    } else {
+                        // The source overlaps what is being written.
+                        for at in from..from + length {
+                            out.push(out[at]);
+                        }
                     }
                 }
             }
@@ -429,6 +532,39 @@ pub(crate) mod tests {
         out.extend(offset.to_le_bytes());
         out.extend([0, 0]);
         out
+    }
+
+    /// A gzip file holding the data in stored blocks, for tests.
+    pub(crate) fn gzipped(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x1F, 0x8B, 8, 8, 0, 0, 0, 0, 0, 3];
+        out.extend(b"name\0");
+        let mut blocks = data.chunks(0xFFFF).peekable();
+        if data.is_empty() {
+            out.extend([1, 0, 0, 0xFF, 0xFF]);
+        }
+        while let Some(block) = blocks.next() {
+            out.push(u8::from(blocks.peek().is_none()));
+            out.extend((block.len() as u16).to_le_bytes());
+            out.extend((!(block.len() as u16)).to_le_bytes());
+            out.extend(block);
+        }
+        out.extend(crc32(data).to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn expands_gzip() {
+        let data: Vec<u8> = (0..200_000u32).map(|n| (n * 7) as u8).collect();
+        let packed = gzipped(&data);
+        assert_eq!(gunzip(&packed, true).unwrap(), data);
+        assert_eq!(gunzip(&gzipped(b""), true).unwrap(), b"");
+        for cut in [0, 5, 17, 30, packed.len() - 1] {
+            assert!(gunzip(&packed[..cut], true).is_err());
+        }
+        let mut damaged = packed.clone();
+        damaged[40] ^= 1;
+        assert!(gunzip(&damaged, true).is_err());
     }
 
     #[test]
