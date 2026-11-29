@@ -78,7 +78,7 @@ jobs:
           java-version: 17
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -86,7 +86,8 @@ jobs:
         run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
       - run: npm install --no-audit --no-fund
       - run: npm run tauri android init -- --ci
-      - run: npm run tauri android build -- --apk --target aarch64
+      # One APK for 64-bit phones and 32-bit devices such as Google TV.
+      - run: npm run tauri android build -- --apk --target aarch64 armv7
       - name: Sign the APK with a throwaway test key
         run: |
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
@@ -98,6 +99,10 @@ jobs:
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.keystore" \
             --ks-pass pass:android --out dictionary.apk "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" verify dictionary.apk
+          "$tools/aapt2" dump badging dictionary.apk > "$RUNNER_TEMP/badging.txt"
+          grep -E "native-code|launchable-activity|uses-feature|[sS]dkVersion" "$RUNNER_TEMP/badging.txt"
+          grep "native-code" "$RUNNER_TEMP/badging.txt" | grep -q armeabi-v7a
+          grep "native-code" "$RUNNER_TEMP/badging.txt" | grep -q arm64-v8a
       - uses: actions/upload-artifact@v6
         with:
           name: dictionary-android
