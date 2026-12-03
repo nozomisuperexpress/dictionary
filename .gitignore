@@ -17,3 +17,4 @@ DSDictionary*
 # Signing keys
 *.jks
 *.keystore
+*.pfx

@@ -9,18 +9,51 @@ and KANJIDIC2) and searches them all together.
 
 ## Getting a build
 
-1. Open the **Actions** tab and pick the latest successful **build** run.
-2. Under **Artifacts**, download `dictionary-windows` or `dictionary-android`
-   (you need to be signed in to GitHub). Each download is a zip file.
+Download the signed programs from the **Releases** page.
 
-**Windows:** unzip and run `dictionary.exe`. It uses the Microsoft Edge WebView2
-runtime, which current Windows normally includes. The program is not
-code-signed, so Windows may warn before running it.
+**Windows:** run `Dictionary-…-windows-x64.exe`. It uses the Microsoft Edge
+WebView2 runtime, which current Windows normally includes. It is signed with a
+self-signed certificate, so other computers do not trust it and Windows may warn
+before running it.
 
-**Android (64-bit ARM):** unzip, open `dictionary.apk` on the phone, and allow
-installing from that source. Each build is signed with a new throwaway key, so
-uninstall the previous test build before installing a newer one. Uninstalling
-also clears the app's settings, history and file access.
+**Android (32-bit and 64-bit ARM):** open `Dictionary-…-android.apk` on the
+device and allow installing from that source. A release installs over an earlier
+release. Uninstall a test build before installing a release; this also clears
+the app's settings, history and file access.
+
+Test builds of every push are under **Actions**, in the **Artifacts** of a
+**build** run. Their APK is signed with a new throwaway key each time.
+
+## Making a release
+
+1. Set the new version in `src-tauri/tauri.conf.json` (also keep `package.json`
+   and `src-tauri/Cargo.toml` the same), commit and push.
+2. Tag that commit with `v` and the version, and push the tag:
+
+       git tag v0.8.0
+       git push origin v0.8.0
+
+The workflow needs these Actions secrets:
+
+| Secret | Contents |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | The Android keystore, base64-encoded |
+| `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` | To open and use it |
+| `WINDOWS_CERT_PFX_BASE64` | The Windows certificate file, base64-encoded |
+| `WINDOWS_CERT_PASSWORD` | Its password |
+
+`scripts/new-windows-signing-cert.ps1` makes the Windows certificate.
+
+### Trusting the Windows certificate
+
+On your own computer, in PowerShell:
+
+    Import-Certificate -FilePath "$env:USERPROFILE\signing\windows-codesign.cer" -CertStoreLocation Cert:\CurrentUser\Root
+    Import-Certificate -FilePath "$env:USERPROFILE\signing\windows-codesign.cer" -CertStoreLocation Cert:\CurrentUser\TrustedPublisher
+
+This makes your Windows account trust anything signed with that certificate, so
+keep the `.pfx` file and its password private. A downloaded program may still
+show a SmartScreen warning: choose **More info → Run anyway**.
 
 ## Dictionaries
 

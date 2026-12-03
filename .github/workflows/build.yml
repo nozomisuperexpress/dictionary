@@ -1,7 +1,11 @@
 name: build
 
+# Every push makes test builds. Pushing a tag such as v0.8.0 also signs both
+# programs and attaches them to a GitHub release.
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -17,6 +21,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+      # Android takes its version number from here, so a tag that does not
+      # match would release an update that phones do not see as newer.
+      - name: Check that the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version $version in src-tauri/tauri.conf.json."
+          }
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --manifest-path core/Cargo.toml
       - name: Compare the container reader with 7-Zip
@@ -108,3 +122,98 @@ jobs:
           name: dictionary-android
           path: dictionary.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: dictionary-android-unsigned
+          path: ${{ runner.temp }}/aligned.apk
+          if-no-files-found: error
+
+  # Signing happens apart from the builds, so that the keys are never on a
+  # machine that has run npm or Cargo packages.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [reader, windows, android]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dictionary-windows
+          path: in
+      - uses: actions/download-artifact@v7
+        with:
+          name: dictionary-android-unsigned
+          path: in
+      - name: Name the release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          "WINDOWS_FILE=out\Dictionary-$env:GITHUB_REF_NAME-windows-x64.exe" >> $env:GITHUB_ENV
+          "ANDROID_FILE=out\Dictionary-$env:GITHUB_REF_NAME-android.apk" >> $env:GITHUB_ENV
+      - name: Sign the Android APK
+        shell: pwsh
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          foreach ($name in 'KEYSTORE_BASE64', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD') {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "The secret for $name is missing." }
+          }
+          $tools = Get-ChildItem "$env:ANDROID_HOME\build-tools" -Directory |
+            Sort-Object { [version]($_.Name -replace '-.*') } | Select-Object -Last 1
+          $apksigner = Join-Path $tools.FullName apksigner.bat
+          $keystore = Join-Path $env:RUNNER_TEMP release.jks
+          try {
+            [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+            & $apksigner sign --ks $keystore --ks-key-alias $env:KEY_ALIAS `
+              --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD `
+              --out $env:ANDROID_FILE in\aligned.apk
+            if ($LASTEXITCODE -ne 0) { throw "Signing the APK failed." }
+          } finally {
+            Remove-Item $keystore -ErrorAction SilentlyContinue
+          }
+          & $apksigner verify --print-certs $env:ANDROID_FILE
+          if ($LASTEXITCODE -ne 0) { throw "The APK signature did not verify." }
+      - name: Sign the Windows program
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:PFX_BASE64) { throw "The secret WINDOWS_CERT_PFX_BASE64 is missing." }
+          if (-not $env:PFX_PASSWORD) { throw "The secret WINDOWS_CERT_PASSWORD is missing." }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          if (-not $signtool) { throw "signtool.exe was not found." }
+          Copy-Item in\dictionary.exe $env:WINDOWS_FILE
+          $pfx = Join-Path $env:RUNNER_TEMP windows.pfx
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            & $signtool.FullName sign /f $pfx /p $env:PFX_PASSWORD /fd SHA256 `
+              /tr http://timestamp.digicert.com /td SHA256 $env:WINDOWS_FILE
+            if ($LASTEXITCODE -ne 0) { throw "Signing the program failed." }
+            $expected = [Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:PFX_PASSWORD).Thumbprint
+          } finally {
+            Remove-Item $pfx -ErrorAction SilentlyContinue
+          }
+          # A self-signed certificate is not trusted here, so check who signed
+          # and that the file is intact rather than asking for "Valid".
+          $signature = Get-AuthenticodeSignature $env:WINDOWS_FILE
+          Write-Host "$($signature.Status): $($signature.SignerCertificate.Subject)"
+          if ($signature.SignerCertificate.Thumbprint -ne $expected -or
+              $signature.Status -notin 'Valid', 'UnknownError', 'NotTrusted' -or
+              -not $signature.TimeStamperCertificate) {
+            throw "The program's signature did not verify."
+          }
+      - name: Create the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME $env:WINDOWS_FILE $env:ANDROID_FILE `
+            --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes
