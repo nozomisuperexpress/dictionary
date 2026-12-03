@@ -100,6 +100,8 @@ jobs:
         run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
       - run: npm install --no-audit --no-fund
       - run: npm run tauri android init -- --ci
+      # The new project has Tauri's own icon; put ours in its place.
+      - run: npm run tauri icon src-tauri/icons/icon.png
       # One APK for 64-bit phones and 32-bit devices such as Google TV.
       - run: npm run tauri android build -- --apk --target aarch64 armv7
       - name: Sign the APK with a throwaway test key

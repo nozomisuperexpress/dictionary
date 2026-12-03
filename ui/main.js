@@ -17,7 +17,9 @@ const status = byId("status");
 /* The computer app shows the list beside the entry; phones show one at a time. */
 const ON_PHONE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const WIDE_FROM = 700;
-const HISTORY_LIMIT = 100;
+const HISTORY_LIMIT = 1000;
+// How many of them the empty search box shows.
+const RECENT_LIMIT = 100;
 const STACK_LIMIT = 30;
 
 // The open files, as the app describes them.
@@ -32,6 +34,10 @@ let problems = [];
 let noticeRead = false;
 // Files opened because they are in the dictionary folder.
 const fromFolder = new Set();
+// Files left closed because all their dictionaries are switched off, by source.
+const skipped = new Map();
+// Where each file came among those met in this run, whether opened or not.
+const met = new Map();
 
 // ---- Remembered between runs -------------------------------------------
 
@@ -63,9 +69,14 @@ const settings = {
   // Whether readings are shown above kanji, and the font chosen for reading.
   furigana: true,
   font: null,
+  // Whether the list shows a short definition under each word.
+  brief: true,
   ...load("settings", {}),
 };
 let past = load("history", []);
+favorites = load("favorites", []);
+// What each file held when it was last opened, by source.
+const known = load("known", {});
 
 // The screens opened on top of one another; the last is the one in front. The
 // first is always the search screen.
@@ -291,6 +302,15 @@ const KIND_ORDER = {
 
 const fileAt = (source) => files.find((file) => file.source === source);
 
+function meet(source) {
+  if (!met.has(source)) met.set(source, met.size);
+}
+
+// The open files and those left closed, in the order they were met.
+const shelved = () => [...files, ...skipped.values()]
+  .sort((a, b) => met.get(a.source) - met.get(b.source));
+const shelvedAt = (source) => fileAt(source) ?? skipped.get(source);
+
 // What a dictionary is known by from one run to the next, wherever its file is.
 const keyOf = (target) => `${target.edition ?? target.label}\n${target.dictionary}`;
 // One open dictionary: a kind within a file.
@@ -307,10 +327,10 @@ function usualLooks(target) {
     const rank = EDITIONS.indexOf(edition) * 10 + known;
     return { colour, short, name, kind, full, version, rank };
   }
-  const others = files.filter((file) => file.headwords !== null && !KNOWN[file.edition]);
+  const others = shelved().filter((file) => file.headwords !== null && !KNOWN[file.edition]);
   const at = others.findIndex((file) => file.source === source);
   // The name a file gives itself, or else the name of the file.
-  const stem = fileAt(source)?.title ?? (target.label ?? "").replace(/\.[^.]*$/, "");
+  const stem = shelvedAt(source)?.title ?? (target.label ?? "").replace(/\.[^.]*$/, "");
   const name = [...stem].slice(0, 8).join("") || "辞書";
   return {
     colour: at < 0 ? "grey" : SPARE[at % SPARE.length],
@@ -353,6 +373,11 @@ function badgeText(node, name, version) {
 }
 
 const isHidden = (target) => settings.marks[keyOf(target)]?.hidden === true;
+
+// Whether every dictionary in a file is switched off. A file that holds none,
+// or has not been seen before, is not.
+const allOff = (file) => Boolean(file?.kinds?.length) && file.kinds.every(
+  (dictionary) => isHidden({ label: file.name, edition: file.edition, dictionary }));
 
 // Where a dictionary comes among those of its kind.
 function placeOf(target) {
@@ -566,7 +591,9 @@ function render() {
 
   const searching = wide || front.screen === "search";
   byId("search-screen").hidden = !searching;
-  for (const name of ["entry", "settings", "dictionaries", "sources", "browse", "file"]) {
+  for (const name of [
+    "entry", "settings", "dictionaries", "sources", "favorites", "history", "browse", "file",
+  ]) {
     byId(`${name}-screen`).hidden = shown?.screen !== name;
   }
   byId("nothing").hidden = !(wide && !side);
@@ -582,6 +609,8 @@ function render() {
   if (shown?.screen === "settings") drawSettings();
   if (shown?.screen === "dictionaries") drawDictionaries();
   if (shown?.screen === "sources") drawSources();
+  if (shown?.screen === "favorites") drawFavorites();
+  if (shown?.screen === "history") drawHistory();
   if (shown?.screen === "browse") drawBrowse(shown);
   if (shown?.screen === "file") drawFile(shown);
   else fileShown = null;
@@ -615,6 +644,9 @@ function drawNotice() {
   if (opening) {
     // The status line says how far it has got.
     nodes.push(element("p", t("opening")));
+  } else if (!searchable() && skipped.size) {
+    nodes.push(element("p", t("allSwitchedOff")));
+    nodes.push(button(t("dictionaries"), toDictionaries, "main"));
   } else if (!searchable()) {
     nodes.push(element("p", t("noDictionary")));
     nodes.push(button(t("chooseDictionaryFolder"), chooseFolder, "main"));
@@ -672,7 +704,9 @@ function resultRow(entry, wide) {
   more.hidden = true;
   const chips = element("div", undefined, "chips");
   chips.append(badges, more);
-  item.append(headline, chips);
+  item.append(headline);
+  if (settings.brief) item.append(briefFor(targets[0], entry.word));
+  item.append(chips);
 
   item.addEventListener("click", (event) => {
     touched = true;
@@ -730,7 +764,9 @@ async function drawSearch(view) {
   drawNotice();
   const blank = view.query.trim() === "";
   byId("history-head").hidden = !(blank && past.length);
-  const key = JSON.stringify([view.query, shelf, wide, blank ? past.map((e) => e.word) : null]);
+  const recent = blank ? past.slice(0, RECENT_LIMIT) : null;
+  const key = JSON.stringify(
+    [view.query, shelf, wide, settings.brief, recent?.map((e) => e.word) ?? null]);
   if (key === listShows) {
     fitBadges();
     results.scrollTop = view.scroll;
@@ -740,7 +776,7 @@ async function drawSearch(view) {
   const request = ++latestSearch;
   if (blank) {
     listShows = key;
-    listEntries(past, wide);
+    listEntries(recent, wide);
     results.scrollTop = view.scroll;
     markCurrent();
     counted = past.length || !searchable() ? null : () => t("typeAWord");
@@ -768,7 +804,8 @@ async function drawSearch(view) {
 }
 
 function remember(entry) {
-  past = [entry, ...past.filter((other) => other.word !== entry.word)].slice(0, HISTORY_LIMIT);
+  past = [{ ...entry, at: Date.now() }, ...past.filter((other) => other.word !== entry.word)]
+    .slice(0, HISTORY_LIMIT);
   store("history", past);
 }
 
@@ -924,6 +961,7 @@ function jumpTo(page, anchor) {
 
 async function drawEntry(view) {
   settle(view);
+  drawFavoriteButton(view);
   const target = currentTarget(view);
   const wide = isWide();
   const key = JSON.stringify([view.word, view.tab, view.link, shelf, wide, fontLook]);
@@ -1131,6 +1169,18 @@ function openMenu() {
   menuList.hidden = false;
   menuCover.hidden = false;
   byId("menu").setAttribute("aria-expanded", "true");
+  placeMenu();
+}
+
+// Puts the menu under its button, which in a wide window is not at the right.
+function placeMenu() {
+  if (menuList.hidden) return;
+  const at = byId("menu").getBoundingClientRect();
+  if (!at.width) return;
+  menuList.style.top = `${at.bottom + 4}px`;
+  const right = document.documentElement.clientWidth - at.right;
+  const room = document.documentElement.clientWidth - menuList.offsetWidth - 8;
+  menuList.style.right = `${Math.max(8, Math.min(right, room))}px`;
 }
 
 async function toSettings() {
@@ -1401,7 +1451,17 @@ function showPopup(choices) {
 
 function filesChanged(open) {
   files = open;
+  for (const file of open) meet(file.source);
   shelf += 1;
+}
+
+// Notes what the open files hold, so that next time those that are switched off
+// need not be opened to be listed.
+function learn(open) {
+  for (const { source, name, title, edition, kinds, headwords } of open) {
+    known[source] = { source, name, title, edition, kinds, headwords };
+  }
+  store("known", known);
 }
 
 function forgetProblems() {
@@ -1413,12 +1473,42 @@ function forgetProblems() {
 async function openOne(source, name) {
   try {
     const reply = await invoke("open_source", { source });
+    skipped.delete(source);
     filesChanged(reply.open);
+    learn(reply.open);
     return true;
   } catch (error) {
     problems.push({ name: name ?? shortName(source), error: String(error), source });
     return false;
   }
+}
+
+// Opens a file unless all it was found to hold is switched off. Returns whether
+// it is now on the shelf, open or not.
+async function openUnlessOff(source, name) {
+  if (fileAt(source) || !allOff(known[source])) return openOne(source, name);
+  meet(source);
+  skipped.set(source, known[source]);
+  shelf += 1;
+  return true;
+}
+
+let waking = Promise.resolve();
+
+// Opens the files left closed that now have a dictionary switched on.
+function openWanted() {
+  waking = waking.then(async () => {
+    const due = [...skipped.values()].filter((file) => !allOff(file));
+    if (!due.length) return;
+    await whileOpening(async () => {
+      for (const { source, name } of due) {
+        status.textContent = t("openingFile");
+        // One that fails is reported, and no longer listed.
+        if (!(await openOne(source, name))) skipped.delete(source);
+      }
+    });
+  });
+  return waking;
 }
 
 // Opens everything in the dictionary folder.
@@ -1441,7 +1531,7 @@ async function openFolder() {
   for (const [index, place] of found.entries()) {
     status.textContent = t("openingOne", index + 1, found.length, place.name);
     const already = fileAt(place.source);
-    if (await openOne(place.source, place.name)) {
+    if (await openUnlessOff(place.source, place.name)) {
       if (!already) fromFolder.add(place.source);
       // Show what can be searched so far.
       render();
@@ -1463,6 +1553,11 @@ async function whileOpening(work) {
 }
 
 async function close(source) {
+  if (skipped.delete(source)) {
+    fromFolder.delete(source);
+    shelf += 1;
+    return;
+  }
   const file = fileAt(source);
   if (!file) return;
   try {
@@ -1568,6 +1663,9 @@ async function openFile() {
 // ---- Settings ------------------------------------------------------------
 
 function drawSettings() {
+  for (const choice of byId("briefs").children) {
+    choice.setAttribute("aria-pressed", (choice.dataset.brief === "on") === settings.brief);
+  }
   byId("folder-name").textContent = settings.folder ?? t("noFolder");
   byId("reload-folder").hidden = !settings.folder;
   byId("forget-folder").hidden = !settings.folder;
@@ -1591,12 +1689,16 @@ function drawSettings() {
 
   const list = byId("open-files");
   list.replaceChildren();
-  for (const file of files) {
+  for (const file of shelved()) {
     const item = element("li");
     item.append(element("span", file.name, "name"));
-    item.append(button(t("lookInside"), () => {
-      push({ screen: "file", source: file.source, filter: "" });
-    }));
+    if (skipped.has(file.source)) {
+      item.append(element("small", t("switchedOffFile")));
+    } else {
+      item.append(button(t("lookInside"), () => {
+        push({ screen: "file", source: file.source, filter: "" });
+      }));
+    }
     const shut = button("✕", async () => {
       settings.files = settings.files.filter((source) => source !== file.source);
       store("settings", settings);
@@ -1607,7 +1709,7 @@ function drawSettings() {
     item.append(shut);
     list.append(item);
   }
-  if (!files.length) list.append(element("li", t("none")));
+  if (!shelved().length) list.append(element("li", t("none")));
   drawDownloads();
   drawFonts();
   listFonts(false);
@@ -1616,7 +1718,7 @@ function drawSettings() {
 // Every open dictionary once, those of one kind in the order chosen.
 function allDictionaries() {
   const found = new Map();
-  for (const file of files) {
+  for (const file of shelved()) {
     for (const dictionary of file.kinds ?? []) {
       const target = {
         source: file.source, label: file.name, edition: file.edition, dictionary,
@@ -1676,6 +1778,7 @@ function dictionaryRow(target, above, below) {
   shown.addEventListener("change", () => {
     mark(target, { hidden: !shown.checked });
     render();
+    if (shown.checked) openWanted();
   });
   const badge = badgeText(element("span", undefined, `badge ${info.colour}`),
     info.short, info.version);
@@ -2034,7 +2137,8 @@ async function showReport(id) {
 function restored(saved) {
   const views = [];
   for (const view of saved?.stack ?? []) {
-    if (["search", "settings", "dictionaries", "sources"].includes(view.screen)) views.push(view);
+    const lasting = ["search", "settings", "dictionaries", "sources", "favorites", "history"];
+    if (lasting.includes(view.screen)) views.push(view);
     else if (view.screen === "entry") {
       const open = (list) => (list ?? []).filter((target) => fileAt(target.source));
       const all = open(view.all ?? view.targets);
@@ -2062,7 +2166,7 @@ async function start() {
   applyTheme();
   await refreshAccess();
   await whileOpening(async () => {
-    for (const source of settings.files) await openOne(source);
+    for (const source of settings.files) await openUnlessOff(source);
     await openFolder();
     await lookForData();
   });
@@ -2112,6 +2216,16 @@ byId("menu").addEventListener("click", openMenu);
 menuCover.addEventListener("click", dismissOverlay);
 byId("menu-settings").addEventListener("click", toSettings);
 byId("menu-dictionaries").addEventListener("click", toDictionaries);
+byId("menu-favorites").addEventListener("click", () => toList("favorites"));
+byId("menu-history").addEventListener("click", () => toList("history"));
+byId("favorite").addEventListener("click", toggleFavorite);
+for (const choice of byId("briefs").children) {
+  choice.addEventListener("click", () => {
+    settings.brief = choice.dataset.brief === "on";
+    store("settings", settings);
+    render();
+  });
+}
 byId("menu-sources").addEventListener("click", () => {
   if (inFront().screen === "sources") dismissOverlay();
   else push({ screen: "sources" });
@@ -2204,6 +2318,7 @@ window.addEventListener("resize", () => {
     listShows = null;
     render();
   }
+  placeMenu();
 });
 
 start();

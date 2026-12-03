@@ -624,3 +624,26 @@ body.wide #tabs button { flex: 0 0 auto; max-width: 22em; }
 body.wide .badge { font-size: 0.875rem; min-height: 1.75rem; }
 
 body.wide #popup { left: auto; width: min(100%, 34em); border-left: 4px solid var(--accent); }
+
+/* ---- Short definitions, favorites and history ---------------------------- */
+
+/* One line, kept even while empty, so that the list does not move. */
+.brief {
+  height: 1.4em;
+  padding: 0 12px;
+  margin-bottom: 3px;
+  overflow: hidden;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  color: var(--soft);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#favorite { margin-left: auto; flex: none; font-size: 1.5rem; line-height: 1; }
+
+.saved li { display: flex; gap: 6px; align-items: stretch; padding: 3px 0; border-bottom: 1px solid var(--line); }
+
+.saved .open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; overflow-wrap: anywhere; }
+
+.saved .open b { font-size: 1.25rem; margin-right: 10px; }

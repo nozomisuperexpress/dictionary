@@ -118,7 +118,7 @@ async function fetchItem(item) {
       problems = problems.filter((problem) => problem.source !== path);
       await whileOpening(async () => {
         await close(path);
-        if (await openOne(path)) fromFolder.add(path);
+        if (await openUnlessOff(path)) fromFolder.add(path);
       });
     }
     render();

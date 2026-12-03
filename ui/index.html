@@ -29,6 +29,7 @@
         <button id="entry-back" type="button" class="back"></button>
         <h1 id="entry-word"></h1>
         <small id="entry-reading"></small>
+        <button id="favorite" type="button" data-t-label="favorite" aria-pressed="false">☆</button>
       </header>
       <nav id="tabs" data-t-label="tabs"></nav>
       <div id="page"></div>
@@ -87,6 +88,12 @@
           <button type="button" data-theme-choice="dark" data-t="themeDark"></button>
         </p>
 
+        <h2 data-t="briefHead"></h2>
+        <p class="buttons" id="briefs" role="group">
+          <button type="button" data-brief="on" data-t="briefOn"></button>
+          <button type="button" data-brief="off" data-t="briefOff"></button>
+        </p>
+
         <h2 data-t="textSize"></h2>
         <p class="buttons">
           <button id="settings-smaller" type="button">A−</button>
@@ -135,6 +142,22 @@
       <div class="body" id="sources-list"></div>
     </section>
 
+    <section id="favorites-screen" class="plain" data-t-label="favorites" hidden>
+      <header>
+        <button type="button" class="back" data-t="back"></button>
+        <h1 data-t="favorites"></h1>
+      </header>
+      <div class="body" id="favorites-list"></div>
+    </section>
+
+    <section id="history-screen" class="plain" data-t-label="history" hidden>
+      <header>
+        <button type="button" class="back" data-t="back"></button>
+        <h1 data-t="history"></h1>
+      </header>
+      <div class="body" id="history-list"></div>
+    </section>
+
     <section id="browse-screen" class="plain" data-t-label="folders" hidden>
       <header>
         <button type="button" class="back" data-t="back"></button>
@@ -163,6 +186,8 @@
   <p id="status" role="status"></p>
   <div id="menu-cover" hidden></div>
   <nav id="menu-list" data-t-label="menu" hidden>
+    <button id="menu-favorites" type="button" data-t="favorites"></button>
+    <button id="menu-history" type="button" data-t="history"></button>
     <button id="menu-dictionaries" type="button" data-t="dictionaries"></button>
     <button id="menu-settings" type="button" data-t="settings"></button>
     <button id="menu-sources" type="button" data-t="sources"></button>
@@ -172,6 +197,7 @@
   <script src="furigana.js"></script>
   <script src="downloads.js"></script>
   <script src="fonts.js"></script>
+  <script src="saved.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

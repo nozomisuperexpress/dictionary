@@ -119,6 +119,12 @@ opened with the system's file chooser, but only until the app closes.
   carries bitmap letters can be shown in **ドット / Dots**: sharp pixels, as on
   old handheld computers, with a choice of dot size and enlargement. Other fonts
   are shown smoothed.
+- **Favorites and history:** **☆** on an article saves the word. **≡** lists the
+  saved words and, by date, the words opened before.
+- **Short definitions:** the list shows the start of a meaning under each word.
+  It can be hidden in the settings.
+- **Switched-off dictionaries:** a file whose dictionaries are all switched off
+  is not opened at start; it opens when one is switched on.
 - **Coming back:** the app returns to the screen, search and place where it was
   left, also after Android has closed it to free memory.
 - **Settings:** the interface is in Japanese or English. Colours are light, dark
