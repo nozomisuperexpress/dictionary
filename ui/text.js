@@ -93,6 +93,21 @@ const TEXT = {
   restore: ["元に戻す", "Restore"],
   noneOpen: ["辞書が開いていません。", "No dictionary is open."],
   switchedOffFile: ["オフ（未読み込み）", "Off, not loaded"],
+  book: ["読書", "Reader"],
+  openBook: ["本を開く…", "Open a book…"],
+  direction: ["縦書き・横書き", "Vertical or horizontal"],
+  vertical: ["縦", "縦"],
+  horizontal: ["横", "横"],
+  closeBook: ["読書を閉じる", "Close the reader"],
+  noBook: [
+    "「本を開く」で PDF か青空文庫の XHTML ファイル（.html）を選んでください。",
+    "Choose “Open a book” and pick a PDF or an Aozora Bunko XHTML file (.html).",
+  ],
+  noText: [
+    "このページには文字の情報がありません（画像だけのページです）。",
+    "This page has no text to look up; it may be only a picture.",
+  ],
+  bookNotRead: ["この本は開けませんでした。", "This book could not be opened."],
   favorites: ["お気に入り", "Favorites"],
   favorite: ["お気に入り", "Favorite"],
   noFavorites: [
@@ -173,6 +188,10 @@ const TEXT = {
   savedItem: [(name) => `${name}を保存しました`, (name) => `${name} saved`],
 
   sources: ["出典とライセンス", "Sources and licences"],
+  pdfjsSays: [
+    "PDF の表示には Mozilla の PDF.js を使っています（Apache License 2.0）。",
+    "PDFs are shown with Mozilla's PDF.js, under the Apache License 2.0.",
+  ],
   edrdgSays: [
     "JMdict と KANJIDIC2 は Electronic Dictionary Research and Development Group（EDRDG）の著作物で、同グループのライセンスに従って利用しています。",
     "JMdict and KANJIDIC2 are the property of the Electronic Dictionary Research and Development Group (EDRDG), and are used in conformance with the Group's licence.",

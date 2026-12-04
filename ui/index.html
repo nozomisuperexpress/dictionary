@@ -8,6 +8,17 @@
   <style id="reading-style"></style>
 </head>
 <body>
+  <section id="reader" data-t-label="book" hidden>
+    <header>
+      <button id="book-open" type="button" data-t="openBook"></button>
+      <h1 id="book-title"></h1>
+      <button id="book-direction" type="button" data-t-label="direction"></button>
+      <button id="book-close" type="button" data-t-label="closeBook">✕</button>
+    </header>
+    <div id="book-page"></div>
+    <input id="book-file" type="file" accept=".html,.xhtml,.htm,.pdf" hidden>
+  </section>
+  <div id="divider" role="separator" tabindex="0" aria-orientation="vertical" hidden></div>
   <div id="screens">
     <section id="search-screen" data-t-label="search">
       <header>
@@ -186,6 +197,7 @@
   <p id="status" role="status"></p>
   <div id="menu-cover" hidden></div>
   <nav id="menu-list" data-t-label="menu" hidden>
+    <button id="menu-book" type="button" data-t="book" hidden></button>
     <button id="menu-favorites" type="button" data-t="favorites"></button>
     <button id="menu-history" type="button" data-t="history"></button>
     <button id="menu-dictionaries" type="button" data-t="dictionaries"></button>
@@ -198,6 +210,8 @@
   <script src="downloads.js"></script>
   <script src="fonts.js"></script>
   <script src="saved.js"></script>
+  <script src="reader.js"></script>
+  <script src="pdf.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

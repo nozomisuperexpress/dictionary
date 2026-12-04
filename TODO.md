@@ -1,7 +1,8 @@
 # To do
 
-Ticked items are written on the `todo-work` branch. The interface was tried in a
-browser with a stand-in backend; none of it has been tried in a built app.
+Ticked items are on the `todo-work` branch and in release v0.8.1. On Android it
+installed over the earlier release; the icon, skipping switched-off dictionaries,
+favorites and history were reported working.
 
 ## Faster opening and less memory on Android
 
@@ -54,21 +55,29 @@ Aozora Bunko XHTML, which are often read vertically.
 
 First, XHTML, together with what both kinds need:
 
-- [ ] Split view with a divider that can be dragged.
-- [ ] Open Aozora Bunko XHTML files (check their text encoding and pictures of
+- [x] Split view with a divider that can be dragged.
+- [x] Open Aozora Bunko XHTML files (check their text encoding and pictures of
       rare characters), shown vertically or horizontally as chosen, with their
       furigana.
-- [ ] Click a word to look it up (`characterAt` and `lookUp` in `ui/main.js`),
+- [x] Click a word to look it up (`characterAt` and `lookUp` in `ui/main.js`),
       leaving furigana out of the looked-up text.
-- [ ] Remember the book and the place in it.
+- [x] Remember the book and the place in it.
+
+The XHTML reader is written and was tried in a browser with a made-up page, not
+yet with a real Aozora Bunko file or a built app. Pictures of rare characters
+show as ※, with their description on hover.
+
+- [ ] Try real books.
 
 Then PDF:
 
-- [ ] Show pages with PDF.js, kept in `ui/`, and feed its text layer to the same
+- [x] Show pages with PDF.js, kept in `ui/`, and feed its text layer to the same
       lookup. The PDF viewer built into WebView2 is not expected to pass clicks
       to the app.
-- [ ] Test a vertical PDF early: clicking the right character, words that run on
-      to the next column, and furigana not getting into the looked-up text.
+- [ ] Try the PDFs actually wanted, in a built app. A made-up vertical page
+      worked, including words running on to the next column; clicking its
+      furigana does nothing.
+- [ ] Leave PDF.js out of the Android build, which does not use it.
 
 Perhaps later: EPUB and Aozora Bunko plain text.
 
@@ -87,6 +96,11 @@ A line or two of meaning under each result.
 - [x] Fill in only the rows on screen, after the list appears, and remember them,
       so that typing stays quick, especially on Android.
 - [x] A setting to turn it off.
+- [ ] Make them better. From use: searching stays quick, Japanese searches are
+      not always good, and for English searches they are mostly meaningless.
+      Likely cause: outside JMdict and KANJIDIC2 the start of the article is
+      taken, which need not be a meaning. Take the meaning from each format's
+      own layout, using real examples.
 
 ## Windows: menu opens far from its button
 
@@ -102,7 +116,7 @@ The build creates the Android project afresh (`tauri android init` in
 
 - [x] After that step, run `npm run tauri icon src-tauri/icons/icon.png`, or keep
       Android icons made from it in the repository and copy them in.
-- [ ] Check on the phone that the round or squared mask does not cut the picture
+- [x] Check on the phone that the round or squared mask does not cut the picture
       off, and that the source image is large enough to look sharp.
 
 ## Search history
@@ -123,3 +137,14 @@ There is already a short history: with nothing typed, the list shows the last
 - [ ] Keep favorites when dictionary files are moved, reopened or switched off.
 - [ ] Export and import them to a file, so that uninstalling does not lose them
       and they can move between the phone and Windows.
+
+## Android: look up words highlighted in other apps
+
+Highlight a word in Chrome or another app and look it up here, as Takoboto
+offers.
+
+- [ ] Put the app in the menu that appears over selected text (Android's
+      "process text" action), and in the share menu for apps without it.
+- [ ] Open the search, or a small pop-up over the other app, with the selected
+      text, and let Back return there.
+- [ ] Depends on quick starting: the app may not be running when it is asked.

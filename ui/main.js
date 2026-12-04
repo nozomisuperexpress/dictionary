@@ -163,6 +163,7 @@ function fitTouch(page) {
 function applySize() {
   document.documentElement.style.setProperty("--scale", SIZES[size]);
   for (const frame of document.querySelectorAll("iframe")) sizeArticle(frame.contentDocument);
+  sizePdf();
   const dots = inDots() ? settings.font : null;
   for (const [ids, direction, end] of [
     [["smaller", "settings-smaller"], -1, 0],
@@ -213,6 +214,7 @@ const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 function paint() {
   const dark = settings.theme === "dark" || (settings.theme === "auto" && systemDark.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  colourBook();
   for (const button of byId("themes").children) {
     button.setAttribute("aria-pressed", button.dataset.themeChoice === settings.theme);
   }
@@ -520,7 +522,7 @@ function listItem(list, child) {
 // ---- Moving between screens --------------------------------------------
 
 const inFront = () => stack[stack.length - 1];
-const isWide = () => !ON_PHONE && window.innerWidth >= WIDE_FROM;
+const isWide = () => !ON_PHONE && !reading && window.innerWidth >= WIDE_FROM;
 const lastWhere = (test) => [...stack].reverse().find(test);
 const depthNow = () => window.history.state?.depth ?? 0;
 
@@ -1099,18 +1101,23 @@ function textAt(page, x, y) {
   // A tap on a reading is a tap on the first letter under it.
   const above = at?.node.parentElement.closest("rt");
   if (above) {
-    const under = above.parentElement.firstChild;
+    let under = above.parentElement.firstChild;
+    while (under && under.nodeType !== Node.TEXT_NODE) under = under.firstChild;
     at = under?.nodeType === Node.TEXT_NODE ? { node: under, offset: 0 } : null;
   }
   if (!at || !/[\p{L}\p{N}'’-]/u.test(String.fromCodePoint(at.node.data.codePointAt(at.offset)))) {
     return null;
   }
   const block = blockOf(at.node);
-  const walker = page.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const walker = page.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   let before = null;
   let text = "";
   let position = -1;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.tagName.toUpperCase() === "BR") text += "\n";
+      continue;
+    }
     if (node.parentElement.closest("rt, rp, script, style")) continue;
     const own = blockOf(node);
     // Separate paragraphs do not run together.
@@ -1221,7 +1228,7 @@ function searchText(word) {
 
 // The beginning of an article as plain text, with the stretches of it that are
 // not to be given readings.
-function openingLines(html, anchor) {
+function openingLines(html, anchor, most = 260) {
   // Event handlers in the article would never run here, but the browser objects
   // to them.
   const quiet = html.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, "");
@@ -1244,7 +1251,7 @@ function openingLines(html, anchor) {
   }
   // Parts that the article's styles set a little apart.
   const apart = /^(B|X-05|X-0D|X-13|X-1F|X-28|X-9D)$/;
-  for (let node = walker.nextNode(); node && text.length < 600; node = walker.nextNode()) {
+  for (let node = walker.nextNode(); node && text.length < most + 340; node = walker.nextNode()) {
     if (node.nodeType === Node.TEXT_NODE) {
       // Marked with letters that no dictionary uses, to be found again below.
       const plain = node.parentElement.closest("[data-plain]");
@@ -1261,7 +1268,7 @@ function openingLines(html, anchor) {
     if (letter === "\u0001") plain.push([shown.length, Infinity]);
     else if (letter === "\u0002") {
       if (plain.length) plain[plain.length - 1][1] = shown.length;
-    } else if (count === 260) {
+    } else if (count === most) {
       shown += "…";
       break;
     } else {
@@ -1272,7 +1279,22 @@ function openingLines(html, anchor) {
   return { text: shown, plain };
 }
 
-async function lookUp({ text, position }) {
+async function lookUp(tappedText) {
+  const choices = await wordsAt(tappedText);
+  if (!choices) return;
+  if (!choices.length) {
+    dismissPopup();
+    status.textContent = t("notInDictionaries");
+    return;
+  }
+  status.textContent = "";
+  coverStep();
+  showPopup(choices);
+}
+
+// The words that cover one place in some text, the likeliest first. Nothing if
+// they could not be asked for, or something else was tapped meanwhile.
+async function wordsAt({ text, position }) {
   const request = ++latestWord;
   let found;
   let readings;
@@ -1319,14 +1341,7 @@ async function lookUp({ text, position }) {
     .sort((a, b) => order.indexOf(a.surface) - order.indexOf(b.surface)
       || b.entry.targets.length - a.entry.targets.length)
     .slice(0, 8);
-  if (!choices.length) {
-    dismissPopup();
-    status.textContent = t("notInDictionaries");
-    return;
-  }
-  status.textContent = "";
-  coverStep();
-  showPopup(choices);
+  return choices;
 }
 
 // The pop-up is built once for a tapped word. Choosing another word or another
@@ -2216,6 +2231,7 @@ byId("menu").addEventListener("click", openMenu);
 menuCover.addEventListener("click", dismissOverlay);
 byId("menu-settings").addEventListener("click", toSettings);
 byId("menu-dictionaries").addEventListener("click", toDictionaries);
+startReader();
 byId("menu-favorites").addEventListener("click", () => toList("favorites"));
 byId("menu-history").addEventListener("click", () => toList("history"));
 byId("favorite").addEventListener("click", toggleFavorite);

@@ -128,8 +128,30 @@ const briefWatcher = new IntersectionObserver((seen) => {
   }
 });
 
+// What an English–Japanese entry says before and around its meanings:
+// pronunciation, part of speech, forms, section numbers, patterns of use and
+// opposites.
+const GRAMMAR = /\/[^/]*\/|【[^】]*】|《[^》]*》|［[^］]*］|[（(]\s*[⇔⇒→↔][^）)]*[）)]|[━―Ⅰ-Ⅻⅰ-ⅻ]/g;
+// Headings after which there are no more meanings.
+const AFTER_MEANINGS = /^(語源|派生|成句)/;
+
+// The meanings in the opening lines of an English–Japanese entry: what is left
+// of each line, where that still says something in Japanese.
+function japaneseMeanings(lines) {
+  const found = [];
+  for (const line of lines) {
+    if (AFTER_MEANINGS.test(line)) break;
+    const rest = line.replace(GRAMMAR, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^[\s\d.．,、|｜:：;；]+|[\s.．,、|｜:：;；]+$/g, "");
+    // A dot between syllables does not make a headword Japanese.
+    if (hasJapanese(rest.replace(/・/g, ""))) found.push(rest);
+  }
+  return found.join(" / ");
+}
+
 // A short meaning from an article.
-function shortMeaning(html, anchor, edition, word) {
+function shortMeaning(html, anchor, edition, word, dictionary) {
   const page = new DOMParser().parseFromString(html, "text/html");
   const clean = (node, unwanted) => {
     for (const part of node.querySelectorAll(unwanted)) part.remove();
@@ -143,6 +165,9 @@ function shortMeaning(html, anchor, edition, word) {
     const line = [...page.querySelectorAll("p")]
       .find((node) => node.querySelector(".tag")?.textContent === "意味");
     if (line) text = clean(line, ".tag");
+  } else if (dictionary === "英和") {
+    // Grammar can run long before the first meaning, so more is read.
+    text = japaneseMeanings(openingLines(html, anchor, 700).text.split("\n"));
   }
   if (!text) {
     const lines = openingLines(html, anchor).text.split("\n");
@@ -166,7 +191,8 @@ async function fillBrief(node) {
   if (!briefs.has(key)) {
     try {
       const reply = await invoke("read_article", { source: file.id, target: target.file });
-      briefs.set(key, shortMeaning(reply.html, reply.anchor, file.edition, word));
+      briefs.set(key,
+        shortMeaning(reply.html, reply.anchor, file.edition, word, target.dictionary));
     } catch {
       return;
     }

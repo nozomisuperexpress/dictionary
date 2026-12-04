@@ -125,6 +125,10 @@ opened with the system's file chooser, but only until the app closes.
   It can be hidden in the settings.
 - **Switched-off dictionaries:** a file whose dictionaries are all switched off
   is not opened at start; it opens when one is switched on.
+- **Reader (computer only):** **≡ → Reader** puts a book on the left and the
+  dictionary on the right. Open a PDF or an Aozora Bunko XHTML file and click a
+  word to look it up. XHTML lines run vertically or horizontally (**縦／横**), and the divider
+  can be dragged. The last book and the place in it are kept.
 - **Coming back:** the app returns to the screen, search and place where it was
   left, also after Android has closed it to free memory.
 - **Settings:** the interface is in Japanese or English. Colours are light, dark
