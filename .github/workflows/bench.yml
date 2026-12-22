@@ -23,11 +23,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      # The dictionary's server sometimes does not answer GitHub, so the file
+      # is kept between builds once it has been fetched.
+      - uses: actions/cache@v4
+        with:
+          path: poc/data/JMdict_e.gz
+          key: jmdict-bench-1
       - name: Convert JMdict
         run: |
           mkdir -p poc/data
-          get() { curl --fail --location --connect-timeout 30 --retry 3 -o poc/data/JMdict_e.gz "$1"; }
-          get https://www.edrdg.org/pub/Nihongo/JMdict_e.gz || get http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz
+          get() { curl --fail --location --connect-timeout 30 --max-time 300 -o poc/data/JMdict_e.gz.part "$1"; }
+          for attempt in 1 2 3 4 5 6; do
+            [ -f poc/data/JMdict_e.gz ] && break
+            if get https://www.edrdg.org/pub/Nihongo/JMdict_e.gz || get http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz; then
+              mv poc/data/JMdict_e.gz.part poc/data/JMdict_e.gz
+            else
+              sleep 60
+            fi
+          done
+          test -f poc/data/JMdict_e.gz
           cargo run --release --manifest-path poc/bench/Cargo.toml -- prepare poc/data
           for kind in current odict sqlite; do
             cargo run --release --manifest-path poc/bench/Cargo.toml -- "$kind" poc/data
