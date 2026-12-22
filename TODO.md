@@ -77,7 +77,7 @@ Then PDF:
 - [ ] Try the PDFs actually wanted, in a built app. A made-up vertical page
       worked, including words running on to the next column; clicking its
       furigana does nothing.
-- [ ] Leave PDF.js out of the Android build, which does not use it.
+- [x] Leave PDF.js out of the Android build, which does not use it.
 
 Perhaps later: EPUB and Aozora Bunko plain text.
 

@@ -102,6 +102,8 @@ jobs:
       - run: npm run tauri android init -- --ci
       # The new project has Tauri's own icon; put ours in its place.
       - run: npm run tauri icon src-tauri/icons/icon.png
+      # The book reader is for computers, so its PDF library stays out of the APK.
+      - run: rm -r ui/pdfjs
       # One APK for 64-bit phones and 32-bit devices such as Google TV.
       - run: npm run tauri android build -- --apk --target aarch64 armv7
       - name: Sign the APK with a throwaway test key

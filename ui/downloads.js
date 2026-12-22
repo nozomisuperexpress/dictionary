@@ -160,8 +160,8 @@ async function drawSources() {
     element("p", t("edrdgSays")),
     element("p", t("edrdgLicence")),
     links,
-    element("h2", "PDF.js"),
-    element("p", t("pdfjsSays")),
+    // Phones have no reader, and are built without the library.
+    ...(ON_PHONE ? [] : [element("h2", "PDF.js"), element("p", t("pdfjsSays"))]),
     element("h2", `${t("furiganaName")}（IPADIC）`),
     element("p", t("ipadicSays")),
     terms,
