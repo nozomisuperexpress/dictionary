@@ -1,0 +1,7 @@
+{
+  "name": "dict-bench",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri"
+  }
+}
