@@ -40,7 +40,16 @@ jobs:
         run: |
           npx tauri android init --ci
           npx tauri icon ../../src-tauri/icons/icon.png
-          npx tauri android build --apk --target aarch64
+          # Without signing in, only the annotations of a run can be read, so
+          # a failure puts the end of the log there.
+          if ! npx tauri android build --apk --target aarch64 > "$RUNNER_TEMP/build.log" 2>&1; then
+            cat "$RUNNER_TEMP/build.log"
+            text=$( (grep -E -A6 '^(error|e:)|What went wrong' "$RUNNER_TEMP/build.log" | head -c 2500; echo ---; tail -c 1200 "$RUNNER_TEMP/build.log") )
+            text=${text//'%'/'%25'}
+            text=${text//$'\r'/}
+            echo "::error::${text//$'\n'/'%0A'}"
+            exit 1
+          fi
       - name: Sign the APK with a throwaway test key
         run: |
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
