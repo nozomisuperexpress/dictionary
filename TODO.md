@@ -148,3 +148,17 @@ offers.
 - [ ] Open the search, or a small pop-up over the other app, with the selected
       text, and let Back return there.
 - [ ] Depends on quick starting: the app may not be running when it is asked.
+
+## Proof of concept: ODict and compressed SQLite against the current loader
+
+Compare on the phone, with JMdict: file size, time to open, memory, search time
+(including matches in the middle of a word) and time to show an article.
+
+- [x] Time the current loader on the computer: JMdict opens in about 1.9 s and
+      holds about 160 MB (peak about 210 MB); a search takes about 55 ms.
+- [ ] Convert JMdict to ODict and to SQLite with compressed entries (zstd,
+      compressed in the app's own code rather than by a SQLite extension).
+- [ ] Time both on the computer. Check whether ODict unpacks the whole file to
+      open it.
+- [ ] Put all three in a separate test app that installs beside the real one,
+      and time them on the phone.
