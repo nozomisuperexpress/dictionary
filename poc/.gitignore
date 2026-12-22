@@ -1,0 +1,4 @@
+target/
+data/
+app/src-tauri/gen/
+app/src-tauri/icons/

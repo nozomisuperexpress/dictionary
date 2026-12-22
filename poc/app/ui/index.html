@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dictionary Bench</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 40px 12px; }
+  button { font: inherit; padding: 12px; margin: 4px 0; width: 100%; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid #999; padding: 4px; text-align: right; }
+  .credit { font-size: 12px; color: #555; }
+</style>
+</head>
+<body>
+<p>Tap one test. When it finishes, tap <b>Close</b>, open the app again and
+tap the next. Do each one a few times.</p>
+<button data-kind="Current">Test the current way</button>
+<button data-kind="Odict">Test ODict</button>
+<button data-kind="Sqlite">Test SQLite</button>
+<p id="status"></p>
+<button id="close">Close</button>
+<table>
+  <thead><tr><th>Kind</th><th>File MB</th><th>Open ms</th><th>Search ms</th><th>Article ms</th><th>Memory MB</th></tr></thead>
+  <tbody></tbody>
+</table>
+<p class="credit">JMdict belongs to the Electronic Dictionary Research and
+Development Group and is used under the Creative Commons Attribution-ShareAlike
+licence.</p>
+<script src="app.js"></script>
+</body>
+</html>

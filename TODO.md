@@ -156,9 +156,14 @@ Compare on the phone, with JMdict: file size, time to open, memory, search time
 
 - [x] Time the current loader on the computer: JMdict opens in about 1.9 s and
       holds about 160 MB (peak about 210 MB); a search takes about 55 ms.
-- [ ] Convert JMdict to ODict and to SQLite with compressed entries (zstd,
+- [x] Convert JMdict to ODict and to SQLite with compressed entries (zstd,
       compressed in the app's own code rather than by a SQLite extension).
-- [ ] Time both on the computer. Check whether ODict unpacks the whole file to
-      open it.
-- [ ] Put all three in a separate test app that installs beside the real one,
-      and time them on the phone.
+- [x] Time both on the computer. ODict unpacks the whole file to open it.
+
+      | JMdict        | File   | Open    | Memory  | Search | Article |
+      |---------------|--------|---------|---------|--------|---------|
+      | Current way   | 11 MB  | 2400 ms | 160 MB  | 60 ms  | 0.04 ms |
+      | ODict         | 15 MB  |  640 ms | 125 MB  | 45 ms  | 0.06 ms |
+      | SQLite + zstd | 37 MB  |    2 ms |   8 MB  | 70 ms  | 0.4 ms  |
+
+- [ ] Time all three on the phone with the test app (`poc/app`).

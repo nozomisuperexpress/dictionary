@@ -239,7 +239,7 @@ impl Headword {
     }
 
     /// The folded spellings a query is compared with.
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.keys.iter().map(String::as_str)
     }
 }

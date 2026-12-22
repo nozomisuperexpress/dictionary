@@ -1,0 +1,57 @@
+name: bench
+
+# Builds the test app that times ODict and SQLite against the current loader.
+on:
+  push:
+    branches: [odict-poc]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Convert JMdict
+        run: |
+          mkdir -p poc/data
+          curl --fail --location --retry 3 -o poc/data/JMdict_e.gz http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz
+          cargo run --release --manifest-path poc/bench/Cargo.toml -- prepare poc/data
+          for kind in current odict sqlite; do
+            cargo run --release --manifest-path poc/bench/Cargo.toml -- "$kind" poc/data
+          done
+      - name: Locate the Android NDK
+        run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - run: npm install --no-audit --no-fund
+      - name: Build the app
+        working-directory: poc/app
+        run: |
+          npx tauri android init --ci
+          npx tauri icon ../../src-tauri/icons/icon.png
+          npx tauri android build --apk --target aarch64
+      - name: Sign the APK with a throwaway test key
+        run: |
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          unsigned=poc/app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" \
+            -storepass android -keypass android -alias test \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Dictionary test build"
+          "$tools/zipalign" -f -P 16 4 "$unsigned" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.keystore" \
+            --ks-pass pass:android --out dictionary-bench.apk "$RUNNER_TEMP/aligned.apk"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dictionary-bench-android
+          path: dictionary-bench.apk
+          if-no-files-found: error
