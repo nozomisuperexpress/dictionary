@@ -26,7 +26,8 @@ jobs:
       - name: Convert JMdict
         run: |
           mkdir -p poc/data
-          curl --fail --location --retry 3 -o poc/data/JMdict_e.gz http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz
+          get() { curl --fail --location --connect-timeout 30 --retry 3 -o poc/data/JMdict_e.gz "$1"; }
+          get https://www.edrdg.org/pub/Nihongo/JMdict_e.gz || get http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz
           cargo run --release --manifest-path poc/bench/Cargo.toml -- prepare poc/data
           for kind in current odict sqlite; do
             cargo run --release --manifest-path poc/bench/Cargo.toml -- "$kind" poc/data
